@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { loadPipeline, type NodeType, type Target, type ValidationIssue } from '@caesarflow/core'
+import { loadPipeline, type NodeType, type Target, type ValidationIssue } from '@tyrese_guo_peng/recastflow-core'
 import {
   createPipeline,
   getPipeline,

@@ -4,14 +4,13 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const cli = resolve(here, '../src/index.ts')
-const tsxBin = resolve(here, '../node_modules/.bin/tsx')
+const cli = resolve(here, '../dist/index.js')
 
 // 子进程以 pipe 捕获输出；exit 1 时 execFileSync 抛错，从异常对象中取回
 // status/stdout/stderr，让非零退出像正常结果一样可断言
 function run(args: string[], cwd: string): { status: number; stdout: string; stderr: string } {
   try {
-    const stdout = execFileSync(tsxBin, [cli, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const stdout = execFileSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     return { status: 0, stdout, stderr: '' }
   } catch (e: unknown) {
     const err = e as { status: number; stdout: string; stderr: string }
@@ -19,9 +18,9 @@ function run(args: string[], cwd: string): { status: number; stdout: string; std
   }
 }
 
-// caesarflow validate 端到端测试：不经 mock，直接以 tsx 起真实 CLI 进程，
+// recastflow validate 端到端测试：直接运行构建后的 CLI，
 // 断言退出码与 stdout/stderr 流向（结果走 stdout，问题走 stderr）
-describe('caesarflow validate (e2e)', () => {
+describe('recastflow validate (e2e)', () => {
   const projectRoot = resolve(here, '../../../')
 
   it('exits 0 and prints OK for valid pipeline', () => {

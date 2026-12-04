@@ -16,7 +16,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { NODE_TYPES, type NodeType } from '@caesarflow/core'
+import { NODE_TYPES, type NodeType } from '@tyrese_guo_peng/recastflow-core'
 import type { GraphData } from '../../lib/graph'
 import FlowNode from '../FlowNode.vue'
 import type { StudioIssue } from './studioUtils'
@@ -82,7 +82,7 @@ function onDragStop({ node }: NodeDragEvent): void {
   emit('moveNode', node.id, { x: node.position.x, y: node.position.y })
 }
 function onDrop(event: DragEvent): void {
-  const raw = event.dataTransfer?.getData('application/caesarflow-node')
+  const raw = event.dataTransfer?.getData('application/recastflow-node')
   if (raw === undefined || raw === '') return
   try {
     const parsed: unknown = JSON.parse(raw)

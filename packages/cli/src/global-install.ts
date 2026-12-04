@@ -7,17 +7,17 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { CLI_IDS } from '@caesarflow/core'
-import type { CliId } from '@caesarflow/core'
+import { CLI_IDS } from '@tyrese_guo_peng/recastflow-core'
+import type { CliId } from '@tyrese_guo_peng/recastflow-core'
 import {
   BOOTSTRAP_MJS_SOURCE, removeOpencodeBootstrap, syncOpencodeBootstrap,
-} from '@caesarflow/adapters'
+} from '@tyrese_guo_peng/recastflow-adapters'
 import {
   BOOTSTRAP_COMMAND_FINGERPRINT, GLOBAL_COMMAND_FINGERPRINT, GLOBAL_FINGERPRINT, RECORDER_SOURCE, SERVICE_SHIM_SOURCE,
 } from './global-runtime.js'
+import { CLI_VERSION } from './version.js'
 
 const HOOK_EVENTS = ['SessionStart', 'SessionEnd', 'PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop'] as const
-const DEFAULT_VERSION = '0.1.0'
 export const LAUNCH_AGENT_LABEL = 'com.caesarflow.service'
 export const WIN_AUTOSTART_FILENAME = 'caesarflow-service.vbs'
 
@@ -25,8 +25,11 @@ function escapeXml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-function vbsQuote(value: string): string {
-  return `Chr(34) & ${JSON.stringify(value)} & Chr(34)`
+function vbsString(value: string): string {
+  // WScript reads BOM-less .vbs as ANSI. Keep the source ASCII and use ChrW
+  // for paths with Unicode characters. Backslashes are literal in VBScript.
+  return '"' + value.replace(/"|[^\x20-\x7e]/g, (char) =>
+    char === '"' ? '""' : `" & ChrW(${char.charCodeAt(0)}) & "`) + '"'
 }
 
 /**
@@ -78,16 +81,16 @@ export function launchAgentPlist(paths: { nodePath: string; service: string; dat
  */
 export function windowsAutostartVbs(paths: { nodePath: string; service: string; dataRoot: string }): string {
   return `' ${GLOBAL_FINGERPRINT}
-' Hidden supervisor: keeps the caesarflow local service alive after logon.
+' Hidden supervisor: keeps the recastflow local service alive after logon.
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
-root = ${JSON.stringify(paths.dataRoot)}
+root = ${vbsString(paths.dataRoot)}
 shell.Environment("PROCESS")("CAESARFLOW_HOME") = root
 shell.Environment("PROCESS")("CAESARFLOW_GLOBAL_SERVICE") = "1"
-servicePath = ${vbsQuote(paths.service)}
-nodePath = ${vbsQuote(paths.nodePath)}
+servicePath = ${vbsString(paths.service)}
+nodePath = Chr(34) & ${vbsString(paths.nodePath)} & Chr(34)
 Do While fso.FileExists(servicePath)
-  exitCode = shell.Run(nodePath & " " & servicePath, 0, True)
+  exitCode = shell.Run(nodePath & " " & Chr(34) & servicePath & Chr(34), 0, True)
   If exitCode = 0 Then
     WScript.Sleep 30000
   Else
@@ -244,12 +247,11 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'"'"'`)}'`
 }
 
-function claudeCommand(recorder: string): string {
-  return `node ${shellQuote(recorder)} claude --${GLOBAL_COMMAND_FINGERPRINT}`
-}
-
-function bootstrapCommand(bootstrap: string): string {
-  return `node ${shellQuote(bootstrap)} --${BOOTSTRAP_COMMAND_FINGERPRINT}`
+function claudeHook(script: string, ...args: string[]): { type: 'command'; command: string; args?: string[] } {
+  if (process.platform === 'win32') {
+    return { type: 'command', command: process.execPath, args: [script, ...args] }
+  }
+  return { type: 'command', command: `node ${shellQuote(script)} ${args.join(' ')}` }
 }
 
 function ownedEntry(value: unknown): boolean {
@@ -283,9 +285,9 @@ export function mergeGlobalClaudeSettings(existingText: string | null, recorder:
     if (current !== undefined && !Array.isArray(current)) throw new Error(`Claude hook "${event}" must be an array`)
     const retained = Array.isArray(current) ? current.filter((entry) => !ownedEntry(entry)) : []
     if (install) {
-      retained.push({ hooks: [{ type: 'command', command: claudeCommand(recorder) }] })
+      retained.push({ hooks: [claudeHook(recorder, 'claude', `--${GLOBAL_COMMAND_FINGERPRINT}`)] })
       if (event === 'SessionStart' && bootstrap !== undefined) {
-        retained.push({ matcher: 'startup|clear|compact', hooks: [{ type: 'command', command: bootstrapCommand(bootstrap) }] })
+        retained.push({ matcher: 'startup|clear|compact', hooks: [claudeHook(bootstrap, `--${BOOTSTRAP_COMMAND_FINGERPRINT}`)] })
       }
     }
     hooks[event] = retained
@@ -328,13 +330,14 @@ function atomicWrite(file: string, content: string): void {
   try {
     writeFileSync(temporary, content, 'utf8')
     renameSync(temporary, file)
-  } finally {
-    rmSync(temporary, { force: true })
+  } catch (error) {
+    if (existsSync(temporary)) rmSync(temporary, { force: true })
+    throw error
   }
 }
 
 function defaultServerEntry(): string {
-  return fileURLToPath(new URL('../../server/dist/global.js', import.meta.url))
+  return fileURLToPath(import.meta.resolve('@tyrese_guo_peng/recastflow-server/global'))
 }
 
 function validateTargets(targets: CliId[]): void {
@@ -388,7 +391,7 @@ export function bindGlobal(options: BindOptions = {}): BindResult {
     ? [...new Set([...prepared.config.enabledTargets, ...targets])]
     : [...targets]
   const config: GlobalConfig = { ...prepared.config, version: 1, enabledTargets }
-  const version = options.version ?? DEFAULT_VERSION
+  const version = options.version ?? CLI_VERSION
   const serverEntry = resolve(options.serverEntry ?? defaultServerEntry())
   const nodePath = resolve(process.execPath)
   let installedAt = new Date().toISOString()
@@ -451,7 +454,7 @@ export function bindGlobal(options: BindOptions = {}): BindResult {
   return { paths, targets, changed, ...(backupDir !== undefined ? { backupDir } : {}) }
 }
 
-/** 精确移除 caesarflow 自有条目；历史事件和用户配置始终保留。 */
+/** 精确移除 recastflow 自有条目；历史事件和用户配置始终保留。 */
 export function unbindGlobal(options: BindOptions = {}): BindResult {
   const targets = [...new Set(options.targets ?? CLI_IDS)]
   validateTargets(targets)
@@ -532,7 +535,7 @@ export async function diagnoseGlobal(options: BindOptions = {}): Promise<{ check
         // claude 绑定写在 hook command 里（连字符版 fingerprint），opencode 写在
         // 插件文件头注释里（空格版）——两种载体分别携带对应指纹，取并集判定
         ok = (text.includes(GLOBAL_FINGERPRINT) || text.includes(GLOBAL_COMMAND_FINGERPRINT)) && existsSync(paths.recorder)
-        detail = ok ? `bound: ${file}` : `caesarflow binding missing or recorder unavailable: ${file}`
+        detail = ok ? `bound: ${file}` : `recastflow binding missing or recorder unavailable: ${file}`
       }
     } catch (error: unknown) {
       detail = error instanceof Error ? error.message : String(error)
@@ -563,7 +566,7 @@ export async function diagnoseGlobal(options: BindOptions = {}): Promise<{ check
         const uid = process.getuid?.() ?? 501
         const result = launchctl(['print', `gui/${uid}/${LAUNCH_AGENT_LABEL}`])
         ok = result.status === 0
-        detail = ok ? `loaded: ${LAUNCH_AGENT_LABEL}` : 'installed but not loaded (run: caesarflow bind --global)'
+        detail = ok ? `loaded: ${LAUNCH_AGENT_LABEL}` : 'installed but not loaded (run: recastflow bind --global)'
       }
     } catch (error: unknown) {
       detail = error instanceof Error ? error.message : String(error)

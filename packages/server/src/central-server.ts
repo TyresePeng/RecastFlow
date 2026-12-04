@@ -11,7 +11,7 @@ import {
   ID_PATTERN,
   loadPipeline,
   sessionLastEventAt,
-} from '@caesarflow/core'
+} from '@tyrese_guo_peng/recastflow-core'
 import type {
   CliId,
   CompiledFile,
@@ -21,7 +21,7 @@ import type {
   SessionStatus,
   Target,
   ValidationIssue,
-} from '@caesarflow/core'
+} from '@tyrese_guo_peng/recastflow-core'
 import {
   ADAPTERS,
   BUILTIN_AGENT_TEMPLATES,
@@ -39,8 +39,8 @@ import {
   syncOpencodeBootstrap,
   toUserScope,
   writeBootstrapState,
-} from '@caesarflow/adapters'
-import type { DeployPlan, GitHubSource } from '@caesarflow/adapters'
+} from '@tyrese_guo_peng/recastflow-adapters'
+import type { DeployPlan, GitHubSource } from '@tyrese_guo_peng/recastflow-adapters'
 import {
   discoverGitHubSkills,
   githubTokenFromEnv,

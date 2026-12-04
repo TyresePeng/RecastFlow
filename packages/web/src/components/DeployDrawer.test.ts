@@ -164,7 +164,7 @@ describe('DeployDrawer', () => {
     expect(results).toHaveLength(1)
     expect(results[0]?.text()).toContain('claude-code')
     expect(results[0]?.text()).toContain('2')
-    expect(wrapper.find('[data-testid="deploy-rollback"]').text()).toContain('caesarflow rollback')
+    expect(wrapper.find('[data-testid="deploy-rollback"]').text()).toContain('recastflow rollback')
   })
 
   it('shows the unchanged notice when nothing had to be written', async () => {

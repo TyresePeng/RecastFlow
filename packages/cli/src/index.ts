@@ -1,37 +1,37 @@
 #!/usr/bin/env node
 /**
- * @file caesarflow CLI 入口（package.json bin 指向本文件的编译产物）。
+ * @file recastflow CLI 入口（package.json bin 指向本文件的编译产物）。
  *
  * 当前实现 `validate`（Plan 1）、`deploy` / `rollback`（Plan 2）与
  * `init` / `ui`（Plan 3）与 `observe`（Plan 6）。本文件刻意保持薄：
- * 校验在 @caesarflow/core（loader.ts），编译与模板校验与部署编排
- * （flow.ts 的 makeDeployFlow / executePlans）在 @caesarflow/adapters，
- * diff/写盘/备份/回滚在 @caesarflow/core（deploy.ts）——这里只做参数解析、
+ * 校验在 @tyrese_guo_peng/recastflow-core（loader.ts），编译与模板校验与部署编排
+ * （flow.ts 的 makeDeployFlow / executePlans）在 @tyrese_guo_peng/recastflow-adapters，
+ * diff/写盘/备份/回滚在 @tyrese_guo_peng/recastflow-core（deploy.ts）——这里只做参数解析、
  * 状态分派与结果呈现。
  */
 import { Command } from 'commander'
 import { openBrowser } from './open-browser.js'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { cancel, confirm, intro, isCancel, multiselect, outro, select } from '@clack/prompts'
-import { CLI_IDS, loadPipeline, rollbackLast } from '@caesarflow/core'
-import type { CliId } from '@caesarflow/core'
-import { BUILTIN_PIPELINES, executePlans, makeDeployFlow } from '@caesarflow/adapters'
-import { buildServer } from '@caesarflow/server/server'
-import { ensureGlobalService } from '@caesarflow/server/global'
-import type { PlanDeployResult } from '@caesarflow/adapters'
+import { CLI_IDS, loadPipeline, rollbackLast } from '@tyrese_guo_peng/recastflow-core'
+import type { CliId } from '@tyrese_guo_peng/recastflow-core'
+import { BUILTIN_PIPELINES, executePlans, makeDeployFlow } from '@tyrese_guo_peng/recastflow-adapters'
+import { buildServer, findWebDist } from '@tyrese_guo_peng/recastflow-server/server'
+import { ensureGlobalService } from '@tyrese_guo_peng/recastflow-server/global'
+import type { PlanDeployResult } from '@tyrese_guo_peng/recastflow-adapters'
 import { bindGlobal, diagnoseGlobal, unbindGlobal } from './global-install.js'
 import { buildPipelineYaml, nextAvailablePath } from './init.js'
 import { formatObserveOutcome, parseObserveTargets, runObserve } from './observe.js'
 import { scanProjectRoots } from './projects.js'
+import { CLI_VERSION } from './version.js'
 
 const program = new Command()
 
 program
-  .name('caesarflow')
+  .name('recastflow')
   .description('Visual pipeline orchestrator for Claude Code & opencode')
-  .version('0.1.0')
+  .version(CLI_VERSION)
 
 // validate 的分支语义（退出码契约，CI 可据此判断）：
 // - 读文件失败       → stderr "cannot read file" + exit 1
@@ -81,10 +81,10 @@ program
 //   能看到失败）。写盘阶段只写 create/modify 文件——unchanged 不重写、
 //   不进备份（预览与写入的文件集刻意不同）。
 // 覆盖已存在文件前 core 会先备份到 .caesarflow/backup/<ts>-<rand>/，
-// 供 `caesarflow rollback` 原样恢复（备份即部署前现场，restore 原样取回）。
+// 供 `recastflow rollback` 原样恢复（备份即部署前现场，restore 原样取回）。
 // 已知局限：rollback 只还原被覆盖文件的旧版本，不删除部署新建的文件——
 // 新文件当初不存在，无"上一个版本"可回退，需手工清理。
-// 编排本体（targets 校验/模板闸门/编译/diff/写盘）在 @caesarflow/adapters
+// 编排本体（targets 校验/模板闸门/编译/diff/写盘）在 @tyrese_guo_peng/recastflow-adapters
 // flow.ts（makeDeployFlow + executePlans），这里只做参数解析、状态分派与
 // 结果呈现——server 复用同一编排，保证两条入口行为一致。
 program
@@ -198,7 +198,7 @@ async function runDeploy(file: string, opts: { targets?: string; yes?: boolean }
   // 安装即监控（Plan 6 锁定决策）：deploy 的编译产物自带同一套 v2 钩子，写盘
   // 成功即监控已开启——明示这一语义，用户不必以为还要另跑 observe。只在
   // 写盘成功路径出现（unchanged 早退 / aborted / 出错分支都不加）。
-  console.log('Monitoring enabled. Watch live sessions: caesarflow ui')
+  console.log('Monitoring enabled. Watch live sessions: recastflow ui')
 }
 
 // rollback 的分支语义：有备份 → stdout "restored N file(s)" + 逐文件清单 + exit 0；
@@ -221,7 +221,7 @@ program
 //   --targets 同样的立即报错纪律：拼错的 target 装了错钩子更难排查）
 // - 成功 → 安装双 CLI 钩子（与 deploy 共享 adapters 的 installObservers，
 //   「安装即监控」同一套 v2 钩子）+ stdout 逐 target 结果 + 「监控已开启」
-//   与 `caesarflow ui` 入口提示，exit 0
+//   与 `recastflow ui` 入口提示，exit 0
 // - 幂等：重跑全 unchanged（同一 executePlans 的 diff 语义，零写盘零备份），
 //   仍 exit 0 并重复入口提示
 // - 与 deploy 的唯一安装差异：不建 pipelines/、不落任何 pipeline 产物
@@ -273,7 +273,7 @@ program
       console.error('init is interactive; run it in a terminal')
       process.exit(1)
     }
-    intro('caesarflow init')
+    intro('recastflow init')
     const targets = await multiselect({
       message: 'Target CLIs',
       options: CLI_IDS.map((id) => ({ value: id, label: id })),
@@ -316,7 +316,7 @@ program
     }
     // observe 用法提示（Plan 6）：向导只覆盖编排模式（先定义后部署）；不部署
     // pipeline 也能监控（安装即监控），结尾一行指路——不改向导问题集
-    console.log('tip: run "caesarflow observe" to monitor sessions without deploying a pipeline')
+    console.log('tip: run "recastflow observe" to monitor sessions without deploying a pipeline')
   })
 
 // ui 的分支语义（Plan 3，退出码契约）：
@@ -330,8 +330,7 @@ program
 //   SSE 连接）再 onClose（关 chokidar watcher），close 回调里 exit 0；
 //   3s 兜底强退（close 意外挂起时不留僵尸进程）；双信号幂等（shuttingDown
 //   守卫，重复 Ctrl-C 不会二次 close）
-// - webDist 条件接口：web 包产物（../../web/dist/index.html）存在才托管
-//   ——v1 前端未构建是常态而非错误，Plan 4 构建后此判断自动生效
+// - webDist 条件接口：npm 包内或工作区中存在 Web 构建产物才托管
 // - --projects <dir>（Plan 5 多项目 → Plan 6 免摩擦）：扫描 dir 下一层含
 //   pipelines/ 或 .caesarflow/ 标记的子目录注册为可切换根；扫描失败/零命中
 //   也照常启动（单项目兜底），一行日志让用户看见注册数。目录本身传给
@@ -340,7 +339,7 @@ program
 //   完全一致
 program
   .command('bind')
-  .description('Bind caesarflow monitoring to user-level CLI configuration')
+  .description('Bind recastflow monitoring to user-level CLI configuration')
   .option('--global', 'modify user-level Claude Code / opencode configuration')
   .option('--targets <targets>', 'comma-separated CLIs to instrument (default: claude-code,opencode)')
   .action((opts: { global?: boolean; targets?: string }) => {
@@ -357,7 +356,7 @@ program
       const result = bindGlobal({ targets: parsed.targets as CliId[] })
       console.log(`global monitoring bound: ${result.targets.join(', ')}`)
       console.log(`data: ${result.paths.dataRoot}`)
-      console.log('open either CLI in any project; run "caesarflow ui --global" to open the workbench')
+      console.log('open either CLI in any project; run "recastflow ui --global" to open the workbench')
     } catch (error: unknown) {
       console.error(`error: ${error instanceof Error ? error.message : String(error)}`)
       process.exit(1)
@@ -366,7 +365,7 @@ program
 
 program
   .command('unbind')
-  .description('Remove caesarflow entries from user-level CLI configuration')
+  .description('Remove recastflow entries from user-level CLI configuration')
   .option('--global', 'modify user-level Claude Code / opencode configuration')
   .option('--targets <targets>', 'comma-separated CLIs to unbind (default: claude-code,opencode)')
   .action((opts: { global?: boolean; targets?: string }) => {
@@ -411,7 +410,7 @@ program
       try {
         const runtime = await ensureGlobalService()
         const url = `http://127.0.0.1:${runtime.port}`
-        console.log(`caesarflow global ui listening on ${url}`)
+        console.log(`recastflow global ui listening on ${url}`)
         if (opts.open) openBrowser(url)
       } catch (error: unknown) {
         console.error(`error: ${error instanceof Error ? error.message : String(error)}`)
@@ -424,9 +423,7 @@ program
       console.error(`error: invalid port: ${opts.port}`)
       process.exit(1)
     }
-    // 仅在产物真实存在时传 webDist：buildServer 内部对 webDist 也有
-    // existsSync 兜底，这里收窄是为了让"未构建"路径完全不注册静态插件
-    const webIndex = fileURLToPath(new URL('../../web/dist/index.html', import.meta.url))
+    const webDist = findWebDist()
     const projectsDir = opts.projects
     // 启动扫描一次只为日志里的注册数（用户可见反馈）；目录本身交给 server
     // ——之后的新根（observe 装出）由 server 在 GET /api/projects 重扫发现，
@@ -438,7 +435,7 @@ program
     const server = buildServer({
       projectRoot: process.cwd(),
       ...(projectsDir !== undefined ? { projectsDir } : {}),
-      ...(existsSync(webIndex) ? { webDist: dirname(webIndex) } : {}),
+      ...(webDist !== undefined ? { webDist } : {}),
     })
     try {
       await server.listen({ port, host: '127.0.0.1' })
@@ -449,7 +446,7 @@ program
     const addr = server.server.address()
     const actualPort = addr !== null && typeof addr === 'object' ? addr.port : port
     const url = `http://127.0.0.1:${actualPort}`
-    console.log(`caesarflow ui listening on ${url}`)
+    console.log(`recastflow ui listening on ${url}`)
     console.log('API: GET /api/pipelines · GET /api/sessions · SSE /api/sessions/:id/stream')
     if (opts.open) openBrowser(url)
     let shuttingDown = false

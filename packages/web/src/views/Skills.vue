@@ -63,7 +63,7 @@
  * 已自带），故空列表下部署是合法的 no-op。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { CLI_IDS, ID_PATTERN, type Target } from '@caesarflow/core'
+import { CLI_IDS, ID_PATTERN, type Target } from '@tyrese_guo_peng/recastflow-core'
 import {
   ApiError,
   createSkill,
@@ -97,7 +97,7 @@ const loadError = ref<string | null>(null)
 function describeError(e: unknown, action: string): string {
   if (e instanceof ApiError) {
     return e.status === 0
-      ? '网络错误：无法连接 caesarflow server'
+      ? '网络错误：无法连接 recastflow server'
       : `${action} (${e.status})：${e.message}`
   }
   return e instanceof Error ? e.message : '未知错误'
@@ -940,7 +940,7 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
               <span v-if="r.backupDir !== null" class="backup">备份：{{ r.backupDir }}</span>
             </li>
           </ul>
-          <p class="rollback-hint">回滚请执行 cli 命令：caesarflow rollback</p>
+          <p class="rollback-hint">回滚请执行 cli 命令：recastflow rollback</p>
         </template>
         <!-- 已禁用/已删除技能的产物回收：unchanged 与 planned 分支都可能出现（部署即收敛） -->
         <ul v-if="deployResult.removed !== undefined && deployResult.removed.length > 0" class="removed-list">
@@ -1054,7 +1054,7 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
 
     <!-- 列表（后台风格表格） -->
     <p v-if="!loading && loadError === null && items.length === 0" data-testid="skills-empty" class="empty-state">
-      暂无技能——点上方「＋ 新建技能」，或用 caesarflow init 内置技能起步
+      暂无技能——点上方「＋ 新建技能」，或用 recastflow init 内置技能起步
     </p>
     <p v-else-if="!loading && loadError === null && visibleItems.length === 0" data-testid="skills-filter-empty" class="empty-state">
       无匹配技能——换个关键词试试

@@ -5,8 +5,8 @@
 import chokidar, { type FSWatcher } from 'chokidar'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
-import { CLI_IDS, normalizeProjectRoot } from '@caesarflow/core'
-import type { CliId, SessionRun } from '@caesarflow/core'
+import { CLI_IDS, normalizeProjectRoot } from '@tyrese_guo_peng/recastflow-core'
+import type { CliId, SessionRun } from '@tyrese_guo_peng/recastflow-core'
 import { SessionStore } from './sessions.js'
 import { writeJsonAtomic } from './storage.js'
 

@@ -8,7 +8,7 @@
 
 **PASS（opencode 1.19.0，macOS arm64，真实交互会话）**
 
-- 项目：caesarflow-demo（真实用户项目，deploy 自 feature-dev pipeline，
+- 项目：recastflow-demo（真实用户项目，deploy 自 feature-dev pipeline，
   插件产物 `.opencode/plugins/caesarflow.ts`）
 - 过程：用户在 opencode 里要求「用 task 工具派一个 subagent」→ opencode
   调用 task 工具（subagent_type: implement）→ 插件 `tool.execute.before`
@@ -32,7 +32,7 @@
 ## 实测发现的 v1 结构缺口（已记入偏差与改进）
 
 - **hook 事件不带 pipeline 归属**：插件只写 `{ts,event,node}`（设计如此，
-  归因本体是 v2 的 caesarflow hook 命令），因此 session.pipeline 为空、
+  归因本体是 v2 的 recastflow hook 命令），因此 session.pipeline 为空、
   cli 为 null，运行详情页的画布映射无从建立，按降级策略显示纯时间线。
 - **已实现的缓解**（2026-11-20，Sessions.vue）：pipeline 为空时用「节点
   名 ⊆ 某 pipeline 节点集」做唯一命中反推（0/多候选保守降级），命中后

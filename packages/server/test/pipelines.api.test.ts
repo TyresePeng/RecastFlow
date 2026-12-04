@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadPipeline } from '@caesarflow/core'
+import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
 import { buildServer } from '../src/server.js'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -566,15 +566,15 @@ describe('web dist serving', () => {
 
     const dist = join(root, 'web-dist')
     mkdirSync(dist)
-    writeFileSync(join(dist, 'index.html'), '<html>caesarflow ui</html>')
+    writeFileSync(join(dist, 'index.html'), '<html>recastflow ui</html>')
     const served = buildServer({ projectRoot: root, webDist: dist })
     const home = await served.inject({ method: 'GET', url: '/' })
     expect(home.statusCode).toBe(200)
-    expect(home.body).toContain('caesarflow ui')
+    expect(home.body).toContain('recastflow ui')
     // 非 /api 的 GET 未命中静态文件 → 回退 index.html（SPA 前端路由）
     const spa = await served.inject({ method: 'GET', url: '/some/spa/route' })
     expect(spa.statusCode).toBe(200)
-    expect(spa.body).toContain('caesarflow ui')
+    expect(spa.body).toContain('recastflow ui')
     // /api 未命中路由仍是 JSON 404，不被 SPA 兜底吞掉
     const apiMiss = await served.inject({ method: 'GET', url: '/api/unknown' })
     expect(apiMiss.statusCode).toBe(404)

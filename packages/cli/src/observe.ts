@@ -4,16 +4,16 @@
  *
  * 刻意不依赖 commander——index.ts 顶层 parseAsync 不可导入测试（Plan 5 偏差
  * 记录），命令逻辑放本模块，index.ts 只做参数接线。安装编排不在这里展开：
- * installObservers（@caesarflow/adapters flow.ts）是 deploy 与 observe 共用的
+ * installObservers（@tyrese_guo_peng/recastflow-adapters flow.ts）是 deploy 与 observe 共用的
  * 安装后端（「安装即监控」——observe 装的就是 deploy 会装的同一套 v2 钩子，
  * 不是两套系统），本模块只补 CLI 侧的输入解析与输出格式化。
  *
  * 观察模式与编排模式的唯一安装差异由 installObservers 保证：不建 pipelines/、
  * 不落任何 pipeline 产物——只装钩子，图从实际行为生长。
  */
-import type { ObserverInstallResult } from '@caesarflow/adapters'
-import { installObservers } from '@caesarflow/adapters'
-import { TARGETS } from '@caesarflow/core'
+import type { ObserverInstallResult } from '@tyrese_guo_peng/recastflow-adapters'
+import { installObservers } from '@tyrese_guo_peng/recastflow-adapters'
+import { TARGETS } from '@tyrese_guo_peng/recastflow-core'
 
 /** parseObserveTargets 的判别结果：ok=false 时 error 为可直接展示的一行消息。 */
 export type ParsedObserveTargets =
@@ -57,7 +57,7 @@ export function runObserve(projectRoot: string, targets: string[]): ObserverInst
 /**
  * 把安装结果格式化为逐行输出（stdout 流，全部英文）。written === 0 的 target
  * 标注 unchanged——幂等重跑的可见反馈；结尾一行固定给「监控已开启」状态与
- * `caesarflow ui` 入口提示：observe 装完即监控，用户下一步就是开 web 看流。
+ * `recastflow ui` 入口提示：observe 装完即监控，用户下一步就是开 web 看流。
  */
 export function formatObserveOutcome(
   r: Exclude<ObserverInstallResult, { status: 'invalid-targets' }>,
@@ -67,6 +67,6 @@ export function formatObserveOutcome(
       ? `unchanged: ${e.target} — monitoring hooks already in place`
       : `monitoring: ${e.target} — ${e.written} file(s) installed`,
   )
-  lines.push('Monitoring enabled. Watch live sessions: caesarflow ui')
+  lines.push('Monitoring enabled. Watch live sessions: recastflow ui')
   return lines
 }

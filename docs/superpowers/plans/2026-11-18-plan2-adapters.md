@@ -2,16 +2,16 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 实现 @caesarflow/adapters —— 两个 CliAdapter（claude-code / opencode）把 caesarflow/v1 pipeline 编译为原生配置文件（agents/skills/入口 command/hooks），core 增加 diff/deploy/backup/rollback 与 topoOrder，adapters 增加 4 套内置 pipeline 模板与模板存在性校验，cli 增加 deploy/rollback 命令。
+**Goal:** 实现 @tyrese_guo_peng/recastflow-adapters —— 两个 CliAdapter（claude-code / opencode）把 caesarflow/v1 pipeline 编译为原生配置文件（agents/skills/入口 command/hooks），core 增加 diff/deploy/backup/rollback 与 topoOrder，adapters 增加 4 套内置 pipeline 模板与模板存在性校验，cli 增加 deploy/rollback 命令。
 
-**Architecture:** compile 是纯函数（Pipeline → CompiledFile[] 相对路径集合），golden 快照钉住产物防格式漂移；diff/deploy/backup/rollback 是**与 target 无关的通用逻辑，放 core/deploy.ts**（对 spec §2 的偏差：spec 把 diff/deploy 列入 adapter 契约，但两家的 diff/deploy 行为完全相同，DRY 起见下沉 core——本计划已记录此偏差）；hooks 事件发射器本体（`caesarflow hook`）在 Plan 3 实现，本计划生成引用它的 settings.json。模板存在性校验（spec §3 遗留项）在 adapters 层实现：compile 始终生成 agent 文件（builtin 模板取内容、项目模板生成委托说明），checkTemplates(projectRoot, pipeline) 在 deploy 前阻塞校验。
+**Architecture:** compile 是纯函数（Pipeline → CompiledFile[] 相对路径集合），golden 快照钉住产物防格式漂移；diff/deploy/backup/rollback 是**与 target 无关的通用逻辑，放 core/deploy.ts**（对 spec §2 的偏差：spec 把 diff/deploy 列入 adapter 契约，但两家的 diff/deploy 行为完全相同，DRY 起见下沉 core——本计划已记录此偏差）；hooks 事件发射器本体（`recastflow hook`）在 Plan 3 实现，本计划生成引用它的 settings.json。模板存在性校验（spec §3 遗留项）在 adapters 层实现：compile 始终生成 agent 文件（builtin 模板取内容、项目模板生成委托说明），checkTemplates(projectRoot, pipeline) 在 deploy 前阻塞校验。
 
 **Tech Stack:** TypeScript strict / ESM + NodeNext（相对导入带 `.js`）/ zod v3（已定）/ vitest 2.1（`toMatchSnapshot()` golden）/ commander + @clack/prompts（deploy 交互确认）/ node:fs 同步 API（deploy 小文件量，同步足够）
 
 **前置事实（来自 Plan 1 实测，实施者必须知道）：**
 - 根 `pnpm test` = `pnpm -r build && vitest run`；`packages/core/dist` 被 cli e2e 依赖，build 门禁已就位
 - core barrel `packages/core/src/index.ts` 用 `export *`，新增模块 deploy.ts 要加一行
-- 现有导出：`pipelineSchema/validateGraph/loadPipeline/emptyRun/applyEvent/parseSessionFile/CLI_IDS/TARGETS/CompileError` 等（全部从 `@caesarflow/core` barrel 可用）
+- 现有导出：`pipelineSchema/validateGraph/loadPipeline/emptyRun/applyEvent/parseSessionFile/CLI_IDS/TARGETS/CompileError` 等（全部从 `@tyrese_guo_peng/recastflow-core` barrel 可用）
 - `CliAdapter` 契约目前只有 `detect(projectRoot): Promise<DetectResult>` + `compile(pipeline): CompiledFile[]`；`DetectResult { target, installed, details }`；`CompiledFile { path, content }`（path 相对用户项目根）
 - core 的 `validate.ts` 已有三色 DFS `findCycle`；本计划加 `topoOrder`（复用同一 DFS 骨架）
 - 测试基线：43 通过（core 40 + cli e2e 3），每任务结束必须全绿
@@ -67,7 +67,7 @@ describe('topoOrder', () => {
   })
 })
 ```
-Run: `pnpm --filter @caesarflow/core test` — FAIL（topoOrder 未定义）。
+Run: `pnpm --filter @tyrese_guo_peng/recastflow-core test` — FAIL（topoOrder 未定义）。
 
 - [ ] **Step 2: 实现 topoOrder** — 追加到 `packages/core/src/validate.ts`（复用 pipeline 的邻接表，Kahn 算法，入度 0 先出队，保持插入顺序稳定）：
 ```ts
@@ -218,7 +218,7 @@ export function rollbackLast(projectRoot: string): string[] {
 
 - [ ] **Step 5: barrel** — `packages/core/src/index.ts` 加 `export * from './deploy.js'`。
 
-- [ ] **Step 6: 全绿 + Commit** — `pnpm --filter @caesarflow/core test`（44 通过）+ tsc clean；`git add packages/core && git commit -m "feat(core): topoOrder + generic deploy with backup/rollback"`
+- [ ] **Step 6: 全绿 + Commit** — `pnpm --filter @tyrese_guo_peng/recastflow-core test`（44 通过）+ tsc clean；`git add packages/core && git commit -m "feat(core): topoOrder + generic deploy with backup/rollback"`
 
 ---
 
@@ -226,7 +226,7 @@ export function rollbackLast(projectRoot: string): string[] {
 
 **Files:**
 - Create: `packages/adapters/src/templates.ts`
-- Modify: `packages/adapters/package.json`（deps 加 `"@caesarflow/core": "workspace:*"`；删除 `src/index.ts` 占位符）
+- Modify: `packages/adapters/package.json`（deps 加 `"@tyrese_guo_peng/recastflow-core": "workspace:*"`；删除 `src/index.ts` 占位符）
 - Test: `packages/adapters/test/templates.test.ts`
 
 - [ ] **Step 1: 失败测试** — `packages/adapters/test/templates.test.ts`：
@@ -289,11 +289,11 @@ describe('checkTemplates', () => {
   })
 })
 ```
-Run: `pnpm --filter @caesarflow/adapters test` — FAIL。注意 adapters 还没有依赖 core：`pnpm --filter @caesarflow/adapters add @caesarflow/core@workspace:*` 先行。
+Run: `pnpm --filter @tyrese_guo_peng/recastflow-adapters test` — FAIL。注意 adapters 还没有依赖 core：`pnpm --filter @tyrese_guo_peng/recastflow-adapters add @tyrese_guo_peng/recastflow-core@workspace:*` 先行。
 
 - [ ] **Step 2: 实现 templates.ts** — 12 个 agent 模板（四套 pipeline 用到的全部角色）+ 4 套 pipeline + 校验函数。prompt 保持精炼（生成产物为英文，面向 LLM）：
 ```ts
-import type { Pipeline } from '@caesarflow/core'
+import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -406,7 +406,7 @@ export function checkTemplates(projectRoot: string, pipeline: Pipeline): Templat
 
 - [ ] **Step 3: 清理占位符** — 删除 `packages/adapters/src/index.ts`（`export {}` 占位）。
 
-- [ ] **Step 4: 全绿 + Commit** — `pnpm --filter @caesarflow/adapters test`（7 通过）+ `pnpm test`（51 通过）；`git add -A && git commit -m "feat(adapters): builtin template tables + template existence check"`
+- [ ] **Step 4: 全绿 + Commit** — `pnpm --filter @tyrese_guo_peng/recastflow-adapters test`（7 通过）+ `pnpm test`（51 通过）；`git add -A && git commit -m "feat(adapters): builtin template tables + template existence check"`
 
 ---
 
@@ -420,7 +420,7 @@ export function checkTemplates(projectRoot: string, pipeline: Pipeline): Templat
 ```ts
 import { describe, expect, it } from 'vitest'
 import { artifactPath, renderFrontmatter, flowSection, entryCommand } from '../src/shared.js'
-import type { Pipeline } from '@caesarflow/core'
+import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
 
 const p: Pipeline = {
   apiVersion: 'caesarflow/v1', name: 'demo', targets: ['claude-code'],
@@ -433,8 +433,8 @@ const p: Pipeline = {
 }
 
 describe('artifactPath', () => {
-  it('docs/caesarflow/<pipeline>/<node>.md', () => {
-    expect(artifactPath('demo', 'a')).toBe('docs/caesarflow/demo/a.md')
+  it('docs/recastflow/<pipeline>/<node>.md', () => {
+    expect(artifactPath('demo', 'a')).toBe('docs/recastflow/demo/a.md')
   })
 })
 
@@ -448,7 +448,7 @@ describe('renderFrontmatter', () => {
 describe('flowSection', () => {
   it('states upstream artifacts, own artifact, downstream handoff', () => {
     const s = flowSection(p, 'a')
-    expect(s).toContain('docs/caesarflow/demo/a.md')
+    expect(s).toContain('docs/recastflow/demo/a.md')
     expect(s).toContain('No upstream node')
     expect(s).toContain('g')
   })
@@ -463,7 +463,7 @@ describe('entryCommand', () => {
     expect(s).toContain('a')
     expect(s).toContain('AskUserQuestion')
     expect(s).toContain('git commit')
-    expect(s).toContain('docs/caesarflow/demo')
+    expect(s).toContain('docs/recastflow/demo')
   })
 })
 ```
@@ -471,10 +471,10 @@ Run: FAIL。
 
 - [ ] **Step 2: 实现 shared.ts**：
 ```ts
-import type { Pipeline, PipelineNode } from '@caesarflow/core'
-import { topoOrder } from '@caesarflow/core'
+import type { Pipeline, PipelineNode } from '@tyrese_guo_peng/recastflow-core'
+import { topoOrder } from '@tyrese_guo_peng/recastflow-core'
 
-export const ARTIFACT_ROOT = 'docs/caesarflow'
+export const ARTIFACT_ROOT = 'docs/recastflow'
 
 export function artifactPath(pipelineName: string, nodeId: string): string {
   return `${ARTIFACT_ROOT}/${pipelineName}/${nodeId}.md`
@@ -556,7 +556,7 @@ export function entryCommand(p: Pipeline): string {
 ```ts
 import { describe, expect, it } from 'vitest'
 import { claudeCodeAdapter } from '../src/claude-code.js'
-import { loadPipeline } from '@caesarflow/core'
+import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
 import { readFileSync } from 'node:fs'
 
 const yaml = readFileSync(new URL('../../../pipelines/example.cf.yaml', import.meta.url), 'utf8')
@@ -620,8 +620,8 @@ edges:
 
 - [ ] **Step 2: 实现 claude-code.ts** — 要点：
 ```ts
-import type { CliAdapter, CompiledFile, DetectResult } from '@caesarflow/core'
-import type { Pipeline, PipelineNode } from '@caesarflow/core'
+import type { CliAdapter, CompiledFile, DetectResult } from '@tyrese_guo_peng/recastflow-core'
+import type { Pipeline, PipelineNode } from '@tyrese_guo_peng/recastflow-core'
 import { BUILTIN_AGENT_TEMPLATES, BUILTIN_SKILLS } from './templates.js'
 import { artifactPath, entryCommand, flowSection, renderFrontmatter } from './shared.js'
 
@@ -642,7 +642,7 @@ function skillFile(p: Pipeline, n: PipelineNode & { type: 'skill' }): CompiledFi
 }
 
 export const HOOK_SCRIPT = `#!/usr/bin/env node
-// caesarflow hook emitter — Plan 3 implements \`caesarflow hook\` (reads the same stdin JSON).
+// recastflow hook emitter — Plan 3 implements \`recastflow hook\` (reads the same stdin JSON).
 // This standalone script appends raw events so Plan 2 can be tested without the CLI installed.
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -690,11 +690,11 @@ export const claudeCodeAdapter: CliAdapter = {
   },
 }
 ```
-实现时以 spike 决策（Task 1）校准 PreToolUse/Stop 的 matcher 结构；node_done 归属到具体节点的逻辑（从 session 文件尾部找最近 node_start）在 Plan 3 的 `caesarflow hook` 里完善，本任务脚本注释说明该边界。
+实现时以 spike 决策（Task 1）校准 PreToolUse/Stop 的 matcher 结构；node_done 归属到具体节点的逻辑（从 session 文件尾部找最近 node_start）在 Plan 3 的 `recastflow hook` 里完善，本任务脚本注释说明该边界。
 
 > **回同步注记（Plan 2 实际落地）**：settings 生成三通道 hooks——`PreToolUse(matcher: 'Task|Agent')` + `SubagentStart` + `SubagentStop`，command 均为 `node .claude/hooks/caesarflow-report.mjs`（上方草图的 Stop-only 写法已过时，以本注记与已回同步的片段为准）；脚本事件映射：SubagentStart→node_start、SubagentStop→node_done、PreToolUse(Task|Agent)→node_start 兜底（旧版 CLI 无 SubagentStop 时 node_done 不落盘，Plan 3 取代）。
 
-- [ ] **Step 3: 快照落盘** — 首跑 `pnpm --filter @caesarflow/adapters test -- -u` 生成 `__snapshots__`，逐个文件人工过一遍内容再提交（禁止盲提交快照）。
+- [ ] **Step 3: 快照落盘** — 首跑 `pnpm --filter @tyrese_guo_peng/recastflow-adapters test -- -u` 生成 `__snapshots__`，逐个文件人工过一遍内容再提交（禁止盲提交快照）。
 
 - [ ] **Step 4: 全绿 + Commit** — `pnpm test` 全绿；`git add packages/adapters && git commit -m "feat(adapters): claude-code compiler with hooks + golden snapshots"`
 
@@ -790,11 +790,11 @@ for (const adapter of Object.values(ADAPTERS)) {
 
 **Files:**
 - Modify: `packages/cli/src/index.ts`（新增两命令）
-- Modify: `packages/cli/package.json`（deps 加 `"@clack/prompts": "^1.0.0"`、`"@caesarflow/adapters": "workspace:*"`）
+- Modify: `packages/cli/package.json`（deps 加 `"@clack/prompts": "^1.0.0"`、`"@tyrese_guo_peng/recastflow-adapters": "workspace:*"`）
 - Test: `packages/cli/test/deploy.e2e.test.ts`
 
-**deploy 语义：** `caesarflow deploy <file> [--targets claude-code,opencode] [--yes]` → loadPipeline → validateGraph → checkTemplates（adapters）→ 对每个 target：compile → diffCompiled 打印逐文件 status（create/modify/unchanged + 修改行数）→ 无 `--yes` 时 @clack/prompts confirm（cancel 即中止）→ deployFiles → 打印 written + backupDir。targets 默认 pipeline.targets；不在 pipeline.targets 里的显式 target 报错退出 1。
-**rollback 语义：** `caesarflow rollback` → core rollbackLast → 打印恢复清单；无备份时提示退出 0。
+**deploy 语义：** `recastflow deploy <file> [--targets claude-code,opencode] [--yes]` → loadPipeline → validateGraph → checkTemplates（adapters）→ 对每个 target：compile → diffCompiled 打印逐文件 status（create/modify/unchanged + 修改行数）→ 无 `--yes` 时 @clack/prompts confirm（cancel 即中止）→ deployFiles → 打印 written + backupDir。targets 默认 pipeline.targets；不在 pipeline.targets 里的显式 target 报错退出 1。
+**rollback 语义：** `recastflow rollback` → core rollbackLast → 打印恢复清单；无备份时提示退出 0。
 
 - [ ] **Step 1: e2e 失败测试** — `packages/cli/test/deploy.e2e.test.ts`（沿用 Task 1 计划的 execFileSync + 本地 tsx 模式，cwd 指向 tmpdir 项目根）：
 ```ts
@@ -822,7 +822,7 @@ plan: claude-code — 4 create, 0 modify, 1 unchanged
 - Modify: `README.md`（deploy/rollback 用法、Plan 2 状态翻绿、core 描述去掉"无 IO"例外说明 deploy.ts）
 
 - [ ] **Step 1: README** — 状态表 Plan 2 → ✅；新增 `## Deploy` 小节（deploy/rollback 命令示例 + diff 预览说明 + 备份位置 `.caesarflow/backup/`）；包结构表 core 描述补 "+ 通用 diff/deploy/backup/rollback"。
-- [ ] **Step 2: 全仓门禁** — `pnpm test` 全绿；`pnpm build` 全绿；手工跑一次 `caesarflow deploy pipelines/example.cf.yaml --yes` 到 /var/folders 临时目录并 `tree` 产物确认结构（结果贴进报告）。
+- [ ] **Step 2: 全仓门禁** — `pnpm test` 全绿；`pnpm build` 全绿；手工跑一次 `recastflow deploy pipelines/example.cf.yaml --yes` 到 /var/folders 临时目录并 `tree` 产物确认结构（结果贴进报告）。
 - [ ] **Step 3: Commit** — `git commit -am "docs: plan 2 README updates"`
 
 ---

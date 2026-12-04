@@ -1,7 +1,7 @@
 /**
  * @file /api/skills REST 集成测试：buildServer({ projectRoot }) +
  * fastify.inject()，不真实 listen。每个用例独立 tmpdir 项目根（afterEach
- * 清理）。技能约定复用 @caesarflow/adapters 的本地技能语义（skills/<name>/
+ * 清理）。技能约定复用 @tyrese_guo_peng/recastflow-adapters 的本地技能语义（skills/<name>/
  * SKILL.md，本地 > 内置），server 只做 HTTP 形状——测试断言聚焦状态码、
  * DTO 形状与落盘效果，不重复验证 adapters 的解析细节。
  *
@@ -10,10 +10,10 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { BUILTIN_SKILLS } from '@caesarflow/adapters'
+import { BUILTIN_SKILLS } from '@tyrese_guo_peng/recastflow-adapters'
 import { buildServer } from '../src/server.js'
 
 let root: string
@@ -287,7 +287,7 @@ describe('POST /api/skills/deploy', () => {
       writeFileSync(join(rootB, 'skills/beta-b/SKILL.md'), '# from root b')
 
       server = buildServer({ projectRoot: root, projects: [rootB] })
-      const activate = await server.inject({ method: 'POST', url: `/api/projects/${encodeURIComponent(rootB.split('/').pop()!)}/activate` })
+      const activate = await server.inject({ method: 'POST', url: `/api/projects/${encodeURIComponent(basename(rootB))}/activate` })
       expect(activate.statusCode).toBe(200)
 
       const res = await server.inject({ method: 'POST', url: '/api/skills/deploy', payload: { targets: ['claude-code'] } })
@@ -319,7 +319,7 @@ describe('skills routes follow the active root', () => {
       const before = await server.inject({ method: 'GET', url: '/api/skills' })
       expect(before.json().map((s: { name: string }) => s.name)).toContain('alpha-a')
 
-      const activate = await server.inject({ method: 'POST', url: `/api/projects/${encodeURIComponent(rootB.split('/').pop()!)}/activate` })
+      const activate = await server.inject({ method: 'POST', url: `/api/projects/${encodeURIComponent(basename(rootB))}/activate` })
       expect(activate.statusCode).toBe(200)
 
       const after = await server.inject({ method: 'GET', url: '/api/skills' })

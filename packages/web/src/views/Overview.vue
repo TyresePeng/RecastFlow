@@ -35,7 +35,7 @@ const projectCount = computed(() => new Set([...projects.value.map(p => p.id), .
 
 function describe(e: unknown): string {
   if (e instanceof ApiError) {
-    return e.status === 0 ? '网络错误：无法连接 caesarflow server' : `加载失败 (${e.status})：${e.message}`
+    return e.status === 0 ? '网络错误：无法连接 recastflow server' : `加载失败 (${e.status})：${e.message}`
   }
   return e instanceof Error ? e.message : '未知错误'
 }

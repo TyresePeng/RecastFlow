@@ -12,12 +12,12 @@
  * - 「Confirm write」门禁：diff 存在 && 每个有变更的 plan 勾选确认
  *   （防误触；全 unchanged 的 plan 无需勾选）→ deployPipeline(confirm)。
  * - 结果：逐 target written 计数 + backup 目录；全 unchanged 提示；
- *   回滚指回 cli（caesarflow rollback）。
+ *   回滚指回 cli（recastflow rollback）。
  * - 行级 diff 用本地 diffLines（LCS，不引外部库）：same 灰 / del 红 /
  *   add 绿，create 文件全绿。
  */
 import { computed, ref, watch } from 'vue'
-import type { Target, ValidationIssue } from '@caesarflow/core'
+import type { Target, ValidationIssue } from '@tyrese_guo_peng/recastflow-core'
 import {
   ApiError,
   deployPipeline,
@@ -83,7 +83,7 @@ watch(
 function handleError(e: unknown, action: string): void {
   if (e instanceof ApiError) {
     if (e.status === 0) {
-      error.value = '网络错误：无法连接 caesarflow server'
+      error.value = '网络错误：无法连接 recastflow server'
       return
     }
     const payload = e.payload
@@ -338,7 +338,7 @@ function diffFor(target: string, path: string): DiffLine[] {
           <span v-if="r.backupDir !== null" class="backup">备份：{{ r.backupDir }}</span>
         </li>
       </ul>
-      <p data-testid="deploy-rollback" class="rollback-hint">回滚请执行 cli 命令：caesarflow rollback</p>
+      <p data-testid="deploy-rollback" class="rollback-hint">回滚请执行 cli 命令：recastflow rollback</p>
     </div>
   </aside>
 </template>

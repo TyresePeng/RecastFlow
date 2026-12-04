@@ -130,7 +130,7 @@ describe('GET /api/projects', () => {
     ])
   })
 
-  it('marks .caesarflow-only roots valid through the static registry (observe-only projects are legitimate)', async () => {
+  it('marks .recastflow-only roots valid through the static registry (observe-only projects are legitimate)', async () => {
     // observe 未 deploy 的根只有监控标记（.caesarflow/）没有 pipelines/——
     // 它是合法项目，valid 不得标 false（否则切换器把它标记为"无效"误导用户）
     mkdirSync(join(rootC, '.caesarflow'), { recursive: true })
@@ -161,13 +161,13 @@ describe('projectsDir rescan (observe 免重启注册)', () => {
     }
   })
 
-  it('picks up a .caesarflow-only subdir created after startup without restart, activates it, and the sessions watcher follows', { timeout: 15000 }, async () => {
+  it('picks up a .recastflow-only subdir created after startup without restart, activates it, and the sessions watcher follows', { timeout: 15000 }, async () => {
     const parent = mkdtempSync(join(tmpdir(), 'cf-proj-rescan-'))
     try {
       server = buildServer({ projectRoot: rootA, projectsDir: parent })
 
       // observe 语义：只落 .caesarflow/ 标记（无 pipelines/）——服务启动后
-      // 才出现，模拟「ui 已在跑、用户另开终端 caesarflow observe」
+      // 才出现，模拟「ui 已在跑、用户另开终端 recastflow observe」
       const observed = join(parent, 'observed')
       mkdirSync(join(observed, '.caesarflow'), { recursive: true })
 

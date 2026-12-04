@@ -13,7 +13,7 @@ import {
   importGitHubSkills,
   MAX_IMPORT_SKILLS,
 } from '../src/github-import.js'
-import type { GitHubSource } from '@caesarflow/adapters'
+import type { GitHubSource } from '@tyrese_guo_peng/recastflow-adapters'
 
 type FetchCall = { url: string; headers: Record<string, string> }
 

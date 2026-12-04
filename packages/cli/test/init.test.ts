@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { loadPipeline } from '@caesarflow/core'
-import { BUILTIN_PIPELINES } from '@caesarflow/adapters'
+import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
+import { BUILTIN_PIPELINES } from '@tyrese_guo_peng/recastflow-adapters'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,7 +43,7 @@ describe('nextAvailablePath', () => {
   // init 在用户项目根的 pipelines/ 下落盘；同名文件已存在时不覆盖——
   // 追加 -2、-3 序号后缀找空位
   it('nextAvailablePath skips existing', () => {
-    const root = mkdtempSync(join(tmpdir(), 'caesarflow-init-path-'))
+    const root = mkdtempSync(join(tmpdir(), 'recastflow-init-path-'))
     try {
       mkdirSync(join(root, 'pipelines'), { recursive: true })
       writeFileSync(join(root, 'pipelines/feature-dev.cf.yaml'), '')
@@ -56,7 +56,7 @@ describe('nextAvailablePath', () => {
   })
 
   it('nextAvailablePath returns base when free', () => {
-    const root = mkdtempSync(join(tmpdir(), 'caesarflow-init-path-'))
+    const root = mkdtempSync(join(tmpdir(), 'recastflow-init-path-'))
     try {
       mkdirSync(join(root, 'pipelines'), { recursive: true })
       expect(nextAvailablePath(root, 'feature-dev.cf.yaml')).toBe(join(root, 'pipelines/feature-dev.cf.yaml'))

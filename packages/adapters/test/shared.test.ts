@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { artifactPath, renderFrontmatter, flowSection, entryCommand } from '../src/shared.js'
-import type { Pipeline } from '@caesarflow/core'
+import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
 
 const p: Pipeline = {
   apiVersion: 'caesarflow/v1', name: 'demo', targets: ['claude-code'],
@@ -13,8 +13,8 @@ const p: Pipeline = {
 }
 
 describe('artifactPath', () => {
-  it('docs/caesarflow/<pipeline>/<node>.md', () => {
-    expect(artifactPath('demo', 'a')).toBe('docs/caesarflow/demo/a.md')
+  it('docs/recastflow/<pipeline>/<node>.md', () => {
+    expect(artifactPath('demo', 'a')).toBe('docs/recastflow/demo/a.md')
   })
 })
 
@@ -80,7 +80,7 @@ describe('renderFrontmatter', () => {
 describe('flowSection', () => {
   it('states upstream artifacts, own artifact, downstream handoff', () => {
     const s = flowSection(p, { id: 'a', type: 'agent', template: 'spec-writer' })
-    expect(s).toContain('docs/caesarflow/demo/a.md')
+    expect(s).toContain('docs/recastflow/demo/a.md')
     expect(s).toContain('No upstream node')
     expect(s).toContain('g')
   })
@@ -140,7 +140,7 @@ describe('entryCommand', () => {
     expect(s).toContain('a')
     expect(s).toContain('AskUserQuestion')
     expect(s).toContain('git commit')
-    expect(s).toContain('docs/caesarflow/demo')
+    expect(s).toContain('docs/recastflow/demo')
   })
   it('auto gate proceeds automatically without approval prompt', () => {
     const s = entryCommand(autoP)

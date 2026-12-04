@@ -1,4 +1,4 @@
-# caesarFlow 本地工作台升级
+# RecastFlow 本地工作台升级
 
 ## 产品边界
 
@@ -8,12 +8,12 @@
 
 ## 一次安装与全局 CLI 绑定（最高优先级）
 
-- 目标体验：`npm i -g @caesarflow/cli` 完成后，直接打开 Claude Code / opencode 即自动监控任意项目，不再逐项目执行 `caesarflow observe`，也不要求预先创建 `pipelines/` 或 `.caesarflow/`。
+- 目标体验：`npm i -g @tyrese_guo_peng/recastflow` 完成后，直接打开 Claude Code / opencode 即自动监控任意项目，不再逐项目执行 `recastflow observe`，也不要求预先创建 `pipelines/` 或 `.caesarflow/`。
 - 在 [packages/cli/package.json](packages/cli/package.json) 增加受控的全局 `postinstall`：仅在交互式用户全局安装且非 CI 时执行；`CAESARFLOW_AUTO_BIND=0` 或 `--ignore-scripts` 可跳过。局部依赖安装不得修改用户 CLI 配置。
 - Claude Code 绑定到用户级 `~/.claude/settings.json`，opencode 绑定到 `~/.config/opencode/plugins/caesarflow.ts`。沿用现有 observer artifacts 作为协议来源，但拆出全局安装产物，不再复用依赖项目 cwd 的脚本路径。
 - 在 `~/.caesarflow/` 安装版本无关的稳定 hook shim 与运行清单，CLI 配置只引用稳定 shim，不引用 npm 的版本化包目录；升级时原子替换 shim，避免升级或重装后 hook 失效。
-- 全局配置合并采用“读取 → 校验 → 备份 → 原子写入”：保留用户全部既有配置和其他 hooks/plugins，只替换带 caesarflow 指纹的条目。与当前项目级坏 JSON 自动重建不同，用户全局配置损坏时必须停止修改并给出诊断，禁止覆盖。
-- 提供 `caesarflow doctor` 检查绑定、Node、目录权限和服务健康；提供 `caesarflow unbind --global` 精确移除自有配置。npm 卸载钩子只做 best-effort 清理，文档以显式 unbind 为可靠卸载路径。
+- 全局配置合并采用“读取 → 校验 → 备份 → 原子写入”：保留用户全部既有配置和其他 hooks/plugins，只替换带 recastflow 指纹的条目。与当前项目级坏 JSON 自动重建不同，用户全局配置损坏时必须停止修改并给出诊断，禁止覆盖。
+- 提供 `recastflow doctor` 检查绑定、Node、目录权限和服务健康；提供 `recastflow unbind --global` 精确移除自有配置。npm 卸载钩子只做 best-effort 清理，文档以显式 unbind 为可靠卸载路径。
 - 不包装或替换 `claude` / `opencode` 可执行文件，因此终端、IDE、桌面应用等启动方式都能触发同一全局扩展。
 
 ## 项目自动识别与集中事件存储
@@ -60,7 +60,7 @@
 - 在 [schema.ts](packages/core/src/schema.ts) 中让 edge 同时兼容旧二元组和新对象形式：`{ from, to, when?: 'always' | 'on-success' | 'on-failure', label?: string }`；旧 `[from, to]` 等价于 `always`，无需迁移已有文件。
 - 校验边条件、重复边和非法分支关系；画布显示分支文字，YAML 可直接编写。第一版不支持任意表达式、变量求值或外部审批结果。
 - 更新 [shared.ts](packages/adapters/src/shared.ts) 及两家 adapter 的入口命令生成，把条件编译为明确的 CLI 指令，例如仅在上游成功/失败后进入某路径。
-- UI 和文档持续标记这是“CLI 指令级软约束”，不是 caesarFlow 服务端调度；运行图只高亮实际收到事件的节点，未触发的条件路径保持未执行，不伪造 skipped 状态。
+- UI 和文档持续标记这是“CLI 指令级软约束”，不是 RecastFlow 服务端调度；运行图只高亮实际收到事件的节点，未触发的条件路径保持未执行，不伪造 skipped 状态。
 
 ## 运行观测与排障
 

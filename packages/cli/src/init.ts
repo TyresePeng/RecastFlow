@@ -11,8 +11,8 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Target } from '@caesarflow/core'
-import { BUILTIN_PIPELINES } from '@caesarflow/adapters'
+import type { Target } from '@tyrese_guo_peng/recastflow-core'
+import { BUILTIN_PIPELINES } from '@tyrese_guo_peng/recastflow-adapters'
 import { stringify } from 'yaml'
 
 /**

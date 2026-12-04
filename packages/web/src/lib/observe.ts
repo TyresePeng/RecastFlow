@@ -12,7 +12,7 @@
  * 前置 node_start（gate 无前置 agent 的罕见形态），blocked 状态存在于
  * nodeStates 但不在图上（列表/详情摘要仍计数）。
  */
-import type { SessionEvent } from '@caesarflow/core'
+import type { SessionEvent } from '@tyrese_guo_peng/recastflow-core'
 import type { GraphData } from './graph'
 
 /** 工具徽标分类：file 类（Write/Edit/Read）/ shell（Bash）/ 其余中性。 */

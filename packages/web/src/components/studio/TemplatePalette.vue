@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { NodeType } from '@caesarflow/core'
+import type { NodeType } from '@tyrese_guo_peng/recastflow-core'
 import type { Templates } from '../../lib/api'
 
 type PaletteItem = { type: 'agent' | 'skill'; template: string; description?: string }
@@ -19,7 +19,7 @@ const filtered = computed(() => {
 })
 
 function onDragStart(event: DragEvent, item: PaletteItem): void {
-  event.dataTransfer?.setData('application/caesarflow-node', JSON.stringify({ type: item.type, template: item.template }))
+  event.dataTransfer?.setData('application/recastflow-node', JSON.stringify({ type: item.type, template: item.template }))
   if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = 'copy'
 }
 </script>

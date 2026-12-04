@@ -1,6 +1,6 @@
-# caesarFlow
+# RecastFlow
 
-可视化开发流程编排工具：在浏览器中拖拽编排 AI 编码流水线（agent / skill / gate / command 节点），编译为 **Claude Code** 与 **opencode** 的原生配置，并在画布上实时展示运行进度。
+把 AI 编码会话变成可视化工作流。RecastFlow 可以观察 **Claude Code** 和 **OpenCode** 的运行过程，将会话固化为可编辑的流程，再部署为 CLI 原生配置。
 
 > **人保留在环**：流程中的 `gate` 人工审批卡点是一等公民，不是事后补救。
 
@@ -8,15 +8,15 @@
 
 `v2.0.0` 开发线包含 CLI 编译部署、全局监控和 Web 工作台。源码构建和验证命令见下方「开发」小节。
 
-v1.1 特性：界面全面中文化；深色模式跟随系统（`prefers-color-scheme` 设计 token）；多项目支持（`caesarflow ui --projects <dir>` 扫描注册 + 页面内项目切换器）；会话列表实时自动更新（全局 SSE）；画布 targets 编辑器；事件时间线截断。
+v1.1 特性：界面全面中文化；深色模式跟随系统（`prefers-color-scheme` 设计 token）；多项目支持（`recastflow ui --projects <dir>` 扫描注册 + 页面内项目切换器）；会话列表实时自动更新（全局 SSE）；画布 targets 编辑器；事件时间线截断。
 
-v2 特性：**安装即监控**（`caesarflow observe`——不部署 pipeline 也能观察任何 CLI 会话）；**观察流**（工具调用级实时时间线 + 观察流画布）；**技能库**（web 上新建/编辑/删除技能并部署到 targets）；**固化为流程**（观察会话一键反推为 pipeline 草稿进画布）。
+v2 特性：**安装即监控**（`recastflow observe`——不部署 pipeline 也能观察任何 CLI 会话）；**观察流**（工具调用级实时时间线 + 观察流画布）；**技能库**（web 上新建/编辑/删除技能并部署到 targets）；**固化为流程**（观察会话一键反推为 pipeline 草稿进画布）。
 
 本地专业版升级特性：**一次安装全局绑定**（`npm i -g` 后任意项目自动监控，无需逐项目 observe）；**集中事件存储**（会话写入用户级 `~/.caesarflow/projects/`，用户仓库零监控文件写入）；**懒启动与故障隔离**（首个事件自动拉起本地服务，服务崩溃不丢事件、下次事件自愈）；**桌面工作台**（左侧导航壳 + 连接状态 + 手动明暗切换）；**概览页**（跨项目聚合仪表盘）；**专业编排器**（画布/YAML/分栏三模式、撤销重做、冲突对话框、草稿恢复）；**分支条件边**（`when: on-success / on-failure` 编译为 CLI 指令级软约束）；**会话组合过滤与深链**（CLI/状态/时间/关键字 + `/sessions/:id` 直达 + 导出 JSONL）。
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| Plan 1 | DSL schema、图校验、YAML 加载、会话模型、adapter 契约、`caesarflow validate` | ✅ 完成 |
+| Plan 1 | DSL schema、图校验、YAML 加载、会话模型、adapter 契约、`recastflow validate` | ✅ 完成 |
 | Plan 2 | claude-code / opencode 编译器（golden 快照）、hooks/插件事件通道、内置模板、备份回滚 | ✅ 完成 |
 | Plan 3 | flow.ts 编排提取（planDeploy/executePlans）、本地 REST + SSE 服务（fastify + chokidar）、`init` 向导、`ui` 命令 | ✅ 完成 |
 | Plan 4 | Web 画台（Vue 3 + Vue Flow）、部署 diff、运行视图、Playwright 冒烟 | ✅ 完成 |
@@ -30,8 +30,8 @@ v2 特性：**安装即监控**（`caesarflow observe`——不部署 pipeline �
 要求：Node.js ≥ 22.16.0，使用项目指定的 pnpm 10.12.1。
 
 ```bash
-git clone https://github.com/TyresePeng/caesarflow.git
-cd caesarflow
+git clone https://github.com/TyresePeng/RecastFlow.git
+cd RecastFlow
 pnpm install --frozen-lockfile
 pnpm build          # 构建 CLI、服务端和 Web 工作台
 
@@ -42,25 +42,27 @@ node packages/cli/dist/index.js validate pipelines/example.cf.yaml
 # 编译并写盘到当前项目（.claude/ 与 .opencode/；详见下方 Deploy 小节）
 node packages/cli/dist/index.js deploy pipelines/example.cf.yaml --targets claude-code --yes
 
-# 或全局软链，之后任意目录可用 caesarflow 命令
+# 或全局软链，之后任意目录可用 recastflow 命令
 cd packages/cli && pnpm link --global
-caesarflow validate /path/to/your-project/pipelines/xxx.cf.yaml
+recastflow validate /path/to/your-project/pipelines/xxx.cf.yaml
 ```
 
-发布到 npm 后（尚未发布）：`npm i -g @caesarflow/cli`。
+发布到 npm 后，可运行 `npm install -g @tyrese_guo_peng/recastflow --ignore-scripts`，然后运行 `recastflow ui` 打开工作台。
+
+RecastFlow 原名 CaesarFlow。现有流水线的 `apiVersion: caesarflow/v1`、`.caesarflow/` 历史数据和已部署的钩子路径继续沿用。使用过旧版全局监控时，运行 `recastflow bind --global` 刷新绑定。
 
 ## Deploy
 
 `deploy` 将 pipeline 编译为目标 CLI 的原生配置并写入当前项目：
 
 ```bash
-caesarflow deploy pipelines/example.cf.yaml [--targets claude-code] [--yes]
+recastflow deploy pipelines/example.cf.yaml [--targets claude-code] [--yes]
 ```
 
 - **diff 预览**：写盘前逐文件打印 plan——`+` 新建、`~` 修改（附 `(N lines changed)` 行数提示）、`=` 不变；全部不变时输出 `nothing to deploy`，不写盘、不产生备份。
 - **确认交互**：交互终端（TTY）下写盘前需确认，选 no、Ctrl-C、esc 一律中止（exit 0）；非交互 stdin（CI / 管道）必须加 `--yes`，否则 abort 并 exit 1——绝不猜测执行。
 - **备份**：覆盖已存在文件前，旧版本先备份到 `.caesarflow/backup/<timestamp-id>/`；unchanged 文件不重写、不进备份。
-- **回滚**：`caesarflow rollback` 从最近一次备份原样恢复被覆盖文件的旧版本；不删除部署新建的文件（新文件没有可回退的旧版本，需手工清理）。无备份时幂等返回、不算错误。
+- **回滚**：`recastflow rollback` 从最近一次备份原样恢复被覆盖文件的旧版本；不删除部署新建的文件（新文件没有可回退的旧版本，需手工清理）。无备份时幂等返回、不算错误。
 - **模板门禁**：写盘前执行 `checkTemplates`，agent / skill 节点引用的模板缺失时整单拒绝（exit 1）、零落盘。
 
 ## 安装即监控（observe）
@@ -68,12 +70,12 @@ caesarflow deploy pipelines/example.cf.yaml [--targets claude-code] [--yes]
 `observe` 与 `deploy` 共用同一套 v2 钩子（不是两套系统）：装完即监控，无需部署任何 pipeline——superpowers 等技能驱动的工作流同样可见，观察粒度从「节点级」细到「工具调用级」。
 
 ```bash
-caesarflow observe [--targets claude-code,opencode]
+recastflow observe [--targets claude-code,opencode]
 ```
 
 - **targets 缺省 = 全部**：不挑目标，双 CLI 都装；显式值逗号分隔（去重、未知值报错）。
 - **不建 `pipelines/`**：只建 `.caesarflow/`（会话数据目录）+ 双 CLI 钩子——图从实际行为生长，这是观察模式与编排模式的唯一安装差异。
-- **安装产物**：claude-code 侧 `.claude/hooks/caesarflow-report.mjs` + `.claude/settings.json`（**合并写**——保留用户既有 hooks，只合并/更新 caesarflow 段，以 `caesarflow-report.mjs` 指纹识别自家条目，幂等）；opencode 侧 `.opencode/plugins/caesarflow.ts`。
+- **安装产物**：claude-code 侧 `.claude/hooks/caesarflow-report.mjs` + `.claude/settings.json`（**合并写**——保留用户既有 hooks，只合并/更新 recastflow 段，以 `caesarflow-report.mjs` 指纹识别自家条目，幂等）；opencode 侧 `.opencode/plugins/caesarflow.ts`。
 - **幂等可重跑**：重跑全 unchanged、零写盘；`deploy` 的安装路径同样输出「监控已开启」提示（安装即监控语义统一）。
 
 ## 全局安装与自动监控（一次安装）
@@ -85,19 +87,19 @@ node packages/cli/dist/index.js bind --global
 node packages/cli/dist/index.js ui --global --no-open
 ```
 
-在浏览器打开第二条命令打印的地址（默认 4317；端口被占用时可能另选端口）。重启已打开的 CLI 进程即可采集任意项目，无需逐项目执行 `observe`。自动 npm 安装绑定是发布后的入口，当前 npm 包未发布。
+在浏览器打开第二条命令打印的地址（默认 4317；端口被占用时可能另选端口）。重启已打开的 CLI 进程即可采集任意项目，无需逐项目执行 `observe`。通过 npm 安装后可直接使用 `recastflow bind --global` 和 `recastflow ui --global`。
 
-- **全局绑定**：postinstall（仅交互式用户全局安装、非 CI 时执行）把监控配置写到用户级位置——Claude Code 绑定 `~/.claude/settings.json`（合并写，保留用户全部既有配置，只替换带 caesarflow 指纹的条目），opencode 绑定 `~/.config/opencode/plugins/caesarflow.ts`。不包装/替换 `claude` / `opencode` 可执行文件，终端、IDE、桌面应用启动方式均生效。
+- **全局绑定**：postinstall（仅交互式用户全局安装、非 CI 时执行）把监控配置写到用户级位置——Claude Code 绑定 `~/.claude/settings.json`（合并写，保留用户全部既有配置，只替换带 recastflow 指纹的条目），opencode 绑定 `~/.config/opencode/plugins/caesarflow.ts`。不包装/替换 `claude` / `opencode` 可执行文件，终端、IDE、桌面应用启动方式均生效。
 - **稳定 shim**：绑定指向 `~/.caesarflow/` 下的版本无关 hook shim，npm 升级/重装原子替换 shim，hook 不因包目录变化失效。局部（项目内）依赖安装不触碰用户 CLI 配置。
 - **opt-out**：`CAESARFLOW_AUTO_BIND=0` 或 `npm i -g --ignore-scripts` 可跳过绑定；用户全局配置损坏（坏 JSON）时安装器停止修改并给出诊断，绝不覆盖。
 - **集中事件存储**：会话事件按项目写入 `~/.caesarflow/projects/<projectId>/sessions/<sessionId>.jsonl`（项目 id = 目录名 slug + 路径短哈希，子目录启动不产生重复项目），项目元数据在同级 `project.json`——用户仓库内零监控文件。
 - **懒启动**：hook 先落盘事件，再以 detached 方式尝试拉起本地服务（原子锁保证并发只起一个；`~/.caesarflow/runtime.json` 记录 pid/端口/版本）。服务未启动或崩溃不影响监控落盘，下次事件自愈，重启后完整恢复历史。唤起使用 bind 时固化在 `install.json` 的 node 绝对路径（opencode 宿主是独立二进制、`execPath` 不是 node 也能正确唤起）；服务输出记录在 `~/.caesarflow/logs/service.log`。
 - **登录自启（macOS / Windows）**：`bind --global` 同时安装平台自启——macOS 为 LaunchAgent（`~/Library/LaunchAgents/com.caesarflow.service.plist`，`RunAtLoad` 登录即起 + 异常退出自动拉起）；Windows 为启动文件夹 VBS 隐藏守护（服务崩溃 3s / 正常退出 30s 自动重拉，`unbind` 删除文件后守护自尽）。两者均无需管理员权限，重启电脑后 4317 工作台无需任何操作即可访问；`unbind --global` 一并卸载，`doctor` 的 `autostart` 检查项报告其状态。Linux 暂不支持登录自启（懒启动兜底）。
-- **诊断与卸载**：`caesarflow doctor` 检查绑定、Node、目录权限、自启与服务健康；卸载前用 `caesarflow unbind --global` 精确移除自有配置，保留用户其他配置和历史日志。
+- **诊断与卸载**：`recastflow doctor` 检查绑定、Node、目录权限、自启与服务健康；卸载前用 `recastflow unbind --global` 精确移除自有配置，保留用户其他配置和历史日志。
 
 ## 隐私边界
 
-全局观测的技能使用统计记录 CLI 技能工具显式提供的技能名称、调用 ID 和成功信号，不保存其他技能调用参数或返回内容。概览支持近 7 / 30 个 UTC 日、按项目和 CLI 查看。Claude Code 的成功工具回调和 OpenCode 的 `completed` 状态均可用于确认加载，须与同一会话中的技能调用匹配。已安装用户升级后可运行 `caesarflow bind --global` 刷新采集器，并重启 OpenCode 以重载插件。旧日志不补计。
+全局观测的技能使用统计记录 CLI 技能工具显式提供的技能名称、调用 ID 和成功信号，不保存其他技能调用参数或返回内容。概览支持近 7 / 30 个 UTC 日、按项目和 CLI 查看。Claude Code 的成功工具回调和 OpenCode 的 `completed` 状态均可用于确认加载，须与同一会话中的技能调用匹配。已安装用户升级后可运行 `recastflow bind --global` 刷新采集器，并重启 OpenCode 以重载插件。旧日志不补计。
 
 监控日志不直接采集对话正文、文件正文或工具输出，但会记录工具名、文件路径、Bash 命令前 200 个字符、节点及会话状态。路径与命令参数可能含敏感文本，截断不等于脱敏。监控日志保存在本机，工作台只监听 `127.0.0.1`。
 
@@ -121,7 +123,7 @@ node packages/cli/dist/index.js ui --global --no-open
 
 ### 技能自动引导（auto-bootstrap）
 
-部署 ≠ 被使用：CLI agent 只有在主动查用技能目录时技能才生效。caesarflow 借鉴 superpowers 验证过的机制，在会话启动时把已部署技能清单**主动注入** CLI 上下文，并提供**强度分级**控制（`/skills` 部署面板内设置）：
+部署 ≠ 被使用：CLI agent 只有在主动查用技能目录时技能才生效。recastflow 借鉴 superpowers 验证过的机制，在会话启动时把已部署技能清单**主动注入** CLI 上下文，并提供**强度分级**控制（`/skills` 部署面板内设置）：
 
 | 档位 | 语义 |
 | --- | --- |
@@ -134,7 +136,7 @@ node packages/cli/dist/index.js ui --global --no-open
 两端注入通道（全局模式，bind/部署时自动维护）：
 
 - **claude-code**：`~/.claude/settings.json` 的 SessionStart hook（matcher `startup|clear|compact`，resume 不重复注入）→ 执行 `<数据根>/runtime/bootstrap.mjs`——自包含脚本**每次会话动态读取** `~/.claude/skills/` 与强度状态文件，输出 `hookSpecificOutput.additionalContext`；任何异常静默退出，绝不阻断会话启动。部署/强度变更后无需重跑 bind（脚本读的是实时状态）。
-- **opencode**：`~/.config/opencode/AGENTS.md` 的 `<!-- CAESARFLOW_SKILLS_START/END -->` 托管段（标记注释包裹，段外内容——含 CodeGraph 等其他托管段——不受影响）。技能部署/启停回收/强度与默认档变更后由 server 重写段落；`caesarflow bind --global` / unbind 负责初始化与移除。opencode 无 additionalContext 等价 hook，指令文件是其官方注入通道。
+- **opencode**：`~/.config/opencode/AGENTS.md` 的 `<!-- CAESARFLOW_SKILLS_START/END -->` 托管段（标记注释包裹，段外内容——含 CodeGraph 等其他托管段——不受影响）。技能部署/启停回收/强度与默认档变更后由 server 重写段落；`recastflow bind --global` / unbind 负责初始化与移除。opencode 无 additionalContext 等价 hook，指令文件是其官方注入通道。
 
 技能解析优先级全链路一致：**本地 > 内置**（compile/checkTemplates/deploy/rollback 同步学习 `skills/<name>/SKILL.md` 本地技能；单项目模式读项目根，全局库模式读数据根）。
 
@@ -142,8 +144,8 @@ node packages/cli/dist/index.js ui --global --no-open
 
 观察会话 → pipeline 草稿的闭环（Sessions 详情页「固化为流程」按钮）：
 
-1. **观察**：`caesarflow observe` 后任意 CLI 会话的节点/工具流实时上图；
-2. **固化**：前端直调 `captureToPipeline`（@caesarflow/core 纯函数）从事件流反推草稿 yaml（main command 链头 + subagent 首现线性链；节点名不合规自动 sanitize 并出 warning）→ POST `/api/pipelines` 落草稿；
+1. **观察**：`recastflow observe` 后任意 CLI 会话的节点/工具流实时上图；
+2. **固化**：前端直调 `captureToPipeline`（@tyrese_guo_peng/recastflow-core 纯函数）从事件流反推草稿 yaml（main command 链头 + subagent 首现线性链；节点名不合规自动 sanitize 并出 warning）→ POST `/api/pipelines` 落草稿；
 3. **编排**：跳转画布编辑草稿——加 gate（人工审批卡点）、补 template/配技能、调 targets；
 4. **部署**：Deploy 抽屉正常部署，后续按规范编排运行。
 
@@ -152,23 +154,23 @@ node packages/cli/dist/index.js ui --global --no-open
 ### ui 命令
 
 ```bash
-caesarflow ui [--port 4317] [--no-open] [--projects <dir>]
+recastflow ui [--port 4317] [--no-open] [--projects <dir>]
 ```
 
 - 仅监听 `127.0.0.1`（本地回环，不暴露局域网）；`--port 0` 时随机端口，启动后打印实际监听 URL。
 - 无 `--no-open` 时自动调系统浏览器（`open` / `xdg-open`，失败静默）。
 - SIGINT / SIGTERM 优雅关闭（server.close + chokidar.close）。
-- web 画台仅在 `packages/web/dist` 产物存在时托管（构建过 `pnpm build` 即有；缺省时 `/` 返回提示 JSON）。
+- Web 工作台由服务端托管：npm 安装后使用包内产物，从源码运行时使用 `pnpm build` 生成的前端产物。
 - `--projects <dir>`：扫描 `<dir>` 下一层含 `pipelines/` 的子目录，注册为可切换项目根（不传则维持单项目，行为完全不变）。多根时画台顶部出现项目切换器。
 - **激活制**：全部路由作用于 server 的「激活根」（默认启动根），切换 = `POST /api/projects/:id/activate` 改写 server 全局激活根——多浏览器标签页共享同一激活状态，切换后列表/画布/会话流均指向新根。
 
 ### Web 工作台
 
-repo 内 `caesarflow ui` 会自动检测 `packages/web/dist` 并托管画台（构建一次即可）：
+repo 内 `recastflow ui` 会自动检测 `packages/web/dist` 并托管画台（构建一次即可）：
 
 ```bash
 pnpm build
-caesarflow ui        # 或 node packages/cli/dist/index.js ui --no-open
+recastflow ui        # 或 node packages/cli/dist/index.js ui --no-open
 # 浏览器打开 http://127.0.0.1:4317
 ```
 
@@ -194,8 +196,8 @@ caesarflow ui        # 或 node packages/cli/dist/index.js ui --no-open
 
 ```bash
 pnpm build                                                       # e2e 需要 web dist 与各包构建产物
-pnpm --filter @caesarflow/web exec playwright install chromium   # 首次运行安装浏览器（缓存在 ~/Library/Caches/ms-playwright）
-pnpm --filter @caesarflow/web exec playwright test               # 或在 web 包内 pnpm e2e
+pnpm --filter @tyrese_guo_peng/recastflow-web exec playwright install chromium   # 首次运行安装浏览器（缓存在 ~/Library/Caches/ms-playwright）
+pnpm --filter @tyrese_guo_peng/recastflow-web exec playwright test               # 或在 web 包内 pnpm e2e
 ```
 
 globalSetup 自管生命周期：mkdtemp 临时项目（demo pipeline 夹具）+ 真实 `buildServer`（webDist=dist）listen `127.0.0.1` 随机端口，teardown 关闭并清理。事件模拟为直写 `.caesarflow/sessions/*.jsonl`，走真实 chokidar→SSE 链路。
@@ -231,7 +233,7 @@ globalSetup 自管生命周期：mkdtemp 临时项目（demo pipeline 夹具）+
 ### init 向导
 
 ```bash
-caesarflow init
+recastflow init
 ```
 
 交互式（TTY）向导：multiselect 选 targets → select 选内置 pipeline 模板 → 生成 `pipelines/<template>.cf.yaml`（同名冲突自动 `<name>-2.cf.yaml`）→ 询问是否立即 deploy（复用 deploy 流程与确认语义）。非 TTY 环境直接报错 exit 1。
@@ -288,7 +290,7 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
     label: 检查实施失败原因
 ```
 
-人工确认由宿主 CLI 遵循生成的指令，caesarFlow 服务不会强制挂起执行；OpenCode 适配器不采集 `gate_wait` / `gate_pass`。可直接校验的示例见 [`example.cf.yaml`](pipelines/example.cf.yaml) 和 [`branching-example.cf.yaml`](pipelines/branching-example.cf.yaml)。
+人工确认由宿主 CLI 遵循生成的指令，RecastFlow 服务不会强制挂起执行；OpenCode 适配器不采集 `gate_wait` / `gate_pass`。可直接校验的示例见 [`example.cf.yaml`](pipelines/example.cf.yaml) 和 [`branching-example.cf.yaml`](pipelines/branching-example.cf.yaml)。
 
 ### 节点四类型
 
@@ -307,11 +309,11 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
 
 **命名规则**：`id` 与 `name` 必须匹配 `^[a-z][a-z0-9-]*$`（小写字母开头，小写字母/数字/连字符）——它们会出现在生成的文件名与命令名中，必须跨平台安全。
 
-**边条件**：旧 `[from, to]` 二元组保持兼容，等价于 `when: 'always'`；新对象形式 `{ from, to, when?, label? }` 支持 `always / on-success / on-failure`。条件边编译为**入口命令内的明确 CLI 指令**（例如"仅在 verify 失败后进入 rollback 路径"）——这是 CLI 指令级软约束，不是 caesarFlow 服务端调度；运行图只高亮实际收到事件的节点，未触发的条件路径保持未执行。第一版不支持任意表达式、变量求值或外部审批结果；同一对节点的重复边、非法条件组合在图校验阶段拒绝。
+**边条件**：旧 `[from, to]` 二元组保持兼容，等价于 `when: 'always'`；新对象形式 `{ from, to, when?, label? }` 支持 `always / on-success / on-failure`。条件边编译为**入口命令内的明确 CLI 指令**（例如"仅在 verify 失败后进入 rollback 路径"）——这是 CLI 指令级软约束，不是 RecastFlow 服务端调度；运行图只高亮实际收到事件的节点，未触发的条件路径保持未执行。第一版不支持任意表达式、变量求值或外部审批结果；同一对节点的重复边、非法条件组合在图校验阶段拒绝。
 
 ### 校验
 
-`caesarflow validate` 依次执行三层检查：
+`recastflow validate` 依次执行三层检查：
 
 1. **形状**（zod schema，`.strict()` 拒绝未知键，拼写错误直接报错）
 2. **图语义**（`validateGraph`）：
@@ -319,7 +321,7 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
    - `EDGE_UNKNOWN_NODE` — 边引用了不存在的节点
    - `CYCLE` — 图中存在环（含自环），DFS 检测并输出环路径
    - `ORPHAN_NODE` — 孤立节点（仅警告，不阻塞）
-3. **编译期**（`checkTemplates`）：agent / skill 节点的 `template` 必须命中内置模板表或项目内已有文件。依赖真实项目上下文，故在 `deploy` 写盘前执行：缺失模板整单拒绝、零落盘；`caesarflow validate` 覆盖第 1、2 层
+3. **编译期**（`checkTemplates`）：agent / skill 节点的 `template` 必须命中内置模板表或项目内已有文件。依赖真实项目上下文，故在 `deploy` 写盘前执行：缺失模板整单拒绝、零落盘；`recastflow validate` 覆盖第 1、2 层
 
 输出纪律：结果走 stdout（`OK <file> (N nodes, M edges)`），问题走 stderr（`INVALID` / `warning [CODE] msg` / `- [CODE] msg`）；无效文件退出码 `1`。
 
@@ -327,14 +329,14 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
 
 ```
 packages/
-  core/       @caesarflow/core    DSL schema、图校验、加载器、会话模型（tool 事件）、adapter 契约 + topoOrder + 通用 diff/deploy/backup/rollback + 观察固化 captureToPipeline（纯逻辑，无 IO）
-  adapters/   @caesarflow/adapters  claude-code / opencode 编译器 + hooks v2 全量工具遥测 + 内置模板（4 套 pipeline / 13 agent / skills）+ 技能本地化 + detect + 契约测试
-  cli/        @caesarflow/cli     caesarflow 命令行入口（bin: caesarflow；含 observe 命令）
-  server/     @caesarflow/server  fastify REST（pipelines/sessions/skills）+ chokidar 会话聚合 + SSE 实时推送
-  web/        @caesarflow/web     Vue 3 + Vue Flow 画布（含观察流画布、技能库、固化为流程）
+  core/       @tyrese_guo_peng/recastflow-core    DSL schema、图校验、加载器、会话模型（tool 事件）、adapter 契约 + topoOrder + 通用 diff/deploy/backup/rollback + 观察固化 captureToPipeline（纯逻辑，无 IO）
+  adapters/   @tyrese_guo_peng/recastflow-adapters  claude-code / opencode 编译器 + hooks v2 全量工具遥测 + 内置模板（4 套 pipeline / 13 agent / skills）+ 技能本地化 + detect + 契约测试
+  cli/        @tyrese_guo_peng/recastflow     recastflow 命令行入口（bin: recastflow；含 observe 命令）
+  server/     @tyrese_guo_peng/recastflow-server  fastify REST（pipelines/sessions/skills）+ chokidar 会话聚合 + SSE 实时推送
+  web/        @tyrese_guo_peng/recastflow-web     Vue 3 + Vue Flow 画布（含观察流画布、技能库、固化为流程）
 ```
 
-下游包只允许从 `@caesarflow/core` 的 barrel 导入（公共 API surface 有契约测试钉住）。
+下游包只允许从 `@tyrese_guo_peng/recastflow-core` 的 barrel 导入（公共 API surface 有契约测试钉住）。
 
 ## 开发
 
@@ -347,12 +349,21 @@ pnpm -r test   # 按包跑测试
 ```
 
 - TypeScript strict + ESM（NodeNext），相对导入一律带 `.js` 后缀
-- DSL 用 zod v3，测试用 vitest；web 组件测试用 vitest + jsdom，e2e 用 Playwright（单列，不计入 vitest 门禁——冒烟需真实 server 与浏览器）
+- DSL 用 Zod，测试用 vitest；web 组件测试用 vitest + jsdom，e2e 用 Playwright（单列，不计入 vitest 门禁——冒烟需真实 server 与浏览器）
+
+### npm 打包与发布
+
+在工作区根目录通过 `pnpm test`、`pnpm lint` 和 `pnpm e2e` 后，生成发布包：
+
+```bash
+pnpm run pack:release --pack-destination ./release
+```
+
+该命令打包 `core`、`adapters`、`server` 和 `cli`；服务端 tarball 自带 Web 工作台，四个 tarball 都带许可证。首次发布前可把四个 tarball 一起交给 `npm install -g --ignore-scripts` 试装。验证后，用有 `@tyrese_guo_peng` scope 发布权限的 npm 账号按 `core` → `adapters` → `server` → `cli` 的顺序 `npm publish <tarball> --access public`。发布后单独安装 CLI 即可，无需手动安装其余包。
 - 各源码文件均有中文 JSDoc，标注了对应设计文档章节（§N），可作导航
 
 ## 已知限制
 
-- **npm 安装的 cli 无 web 画台**：repo 内运行 `caesarflow ui` 时会自动检测 `packages/web/dist` 并托管画台（构建过 `pnpm build` 即有）；npm 安装的 cli 不依赖 `@caesarflow/web`、产物不在包内，故 npm 消费者跑 `caesarflow ui` 仍只有 API（无画台）——依赖/打包策略待后续计划处理。
 - **opencode gate 不可行（spike 结论）**：opencode 1.19.0 没有可挂钩的提问类工具；唯一挂得上「等人」语义的 `permission.ask` 是裁决钩子（插件决定 allow/deny，每次权限调用都触发），映射成 gate_wait/gate_pass 会刷屏且语义错位——故 opencode 侧不 emit gate 事件（结论已写入插件源码注释）。
 - **hooks 真机验证**：opencode PASS / claude-code 待跑（opencode 通道 2026-11-20 真机 PASS，见 [`docs/superpowers/spikes/2026-11-18-hooks-verification.md`](docs/superpowers/spikes/2026-11-18-hooks-verification.md)；hooks v2 的 claude-code 通道真机验证同样待跑）。
 - **观察流画布只从 node_start 生长**：gate_wait 若没有前置 node_start 不上图（只在时间线与摘要计数中出现）；主对话的直接动作（读文件/跑命令）不产生节点，由固定 main 占位节点承接。
@@ -362,8 +373,8 @@ pnpm -r test   # 按包跑测试
 - **GitHub 导入的 URL 简化**：`/tree/` 形态的 ref 只取单段（分支名含斜杠的仓库请用短格式 + 显式 ref 参数）；仅支持公开仓库直连（私有仓经 env token）；不支持 Claude 插件 marketplace 等非 `SKILL.md` 布局的仓库。
 - **hook 事件不带 pipeline 归属**：事件只含 `{ts, event, node}`，运行详情页对无归属会话按「节点名 ⊆ 某 pipeline 节点集」唯一命中反推画布（0/多候选降级为观察流画布兜底）；归属归因本体留给后续计划。
 - **分支条件是 prompt/CLI 指令级软约束**：`when: on-success / on-failure` 编译进入口命令文本，依赖 CLI 遵循指令——不是运行时强制调度；不要把它当作事务性分支保证。
-- **全局绑定需显式 unbind**：卸载前运行 `caesarflow unbind --global`。`verify:hooks` 是项目级 CLI 冒烟检查，要求同一会话出现配对的节点起止事件，报告保存在本次临时项目中。`--dry-run` 仍会向临时项目部署，但跳过轮询和报告。自动化录制器测试使用模拟事件，不能替代在真实 Claude Code 和 OpenCode 上分别验证全局绑定、退出与恢复。
-- **单项目激活制下 activate 影响所有已连接客户端**：`caesarflow ui --projects` 多根模式的切换是 server 全局状态（多标签页共享同一激活根）；全局库模式下流水线/技能与项目解耦，`--global` 服务的 activate 仅做存在性校验（兼容端点）。
+- **全局绑定需显式 unbind**：卸载前运行 `recastflow unbind --global`。`verify:hooks` 是项目级 CLI 冒烟检查，要求同一会话出现配对的节点起止事件，报告保存在本次临时项目中。`--dry-run` 仍会向临时项目部署，但跳过轮询和报告。自动化录制器测试使用模拟事件，不能替代在真实 Claude Code 和 OpenCode 上分别验证全局绑定、退出与恢复。
+- **单项目激活制下 activate 影响所有已连接客户端**：`recastflow ui --projects` 多根模式的切换是 server 全局状态（多标签页共享同一激活根）；全局库模式下流水线/技能与项目解耦，`--global` 服务的 activate 仅做存在性校验（兼容端点）。
 - **会话终态依赖 CLI 生命周期信号**：opencode 侧 `session.status`（busy/idle）与 claude 侧 `SessionEnd`/resume 上报终态与复活（session_active）；进程被 kill -9 / 断电等收不到信号的退出仍无终态——列表 UI 对超过 30 分钟无事件的「运行中」会话降级显示为「未知」兜底。
 
 ## License

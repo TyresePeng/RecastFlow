@@ -7,7 +7,7 @@ import { opencodeAdapter } from '../src/opencode.js'
 import { DESCRIPTION_MAX, checkTemplates, listLocalSkills, parseSkillMarkdown, resolveSkillContent, resolveSkillTemplate } from '../src/templates.js'
 
 const LOCAL_SKILLS_DIR = 'skills'
-import type { Pipeline } from '@caesarflow/core'
+import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
 
 let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'cf-skills-')) })

@@ -7,6 +7,8 @@ test-results/
 *.tsbuildinfo
 *.tgz
 *.log
+/packages/*/LICENSE
+/packages/*/THIRD_PARTY_NOTICES.md
 
 # Local secrets and tool configuration
 .env

@@ -11,7 +11,7 @@
  * 步骤：
  *   ① mkdtemp 建临时项目
  *   ② 从仓库根复制 pipelines/example.cf.yaml
- *   ③ tsx 跑 cli deploy（--yes），在临时项目里真实写盘
+ *   ③ 用构建后的 CLI 跑 deploy（--yes），在临时项目里真实写盘
  *   ④ 打印醒目的人工指令框（cd tmp && claude / opencode，让 subagent 干活）
  *   ⑤ 每 2s 轮询 <tmp>/.caesarflow/sessions/*.jsonl，等 node_start/node_done
  *      ——总时长 env CAESARFLOW_VERIFY_WAIT 秒（默认 90）
@@ -34,7 +34,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const cliPath = join(repoRoot, 'packages/cli/src/index.ts')
+const cliPath = join(repoRoot, 'packages/cli/dist/index.js')
 const exampleYaml = join(repoRoot, 'pipelines/example.cf.yaml')
 const dryRun = process.argv.includes('--dry-run')
 const waitSeconds = Number(process.env.CAESARFLOW_VERIFY_WAIT ?? 90)
@@ -47,27 +47,16 @@ function die(msg) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-// tsx 解析：pnpm 未在仓库根提升 tsx（根只有 vitest），故先试根、再回退到
-// packages/cli（cli 的 devDependency）
-function resolveTsx() {
-  const candidates = [join(repoRoot, 'node_modules/.bin/tsx'), join(repoRoot, 'packages/cli/node_modules/.bin/tsx')]
-  for (const c of candidates) if (existsSync(c)) return c
-  return null
-}
-
-// —— 前置检查：编译产物与 tsx 必须就位（deploy 走 src/index.ts，而 cli 的
-// ui/deploy 链路 import @caesarflow/server/server → 各包 dist 都要存在，
-// server/dist 缺了 tsx 直接解析失败），缺失时提示先构建，绝不带病起跑
-for (const dir of ['packages/core/dist', 'packages/adapters/dist', 'packages/server/dist', 'packages/cli/dist']) {
-  if (!existsSync(join(repoRoot, dir))) {
-    die(`missing build artifacts: ${dir}\nrun \`pnpm build\` first, then retry`)
+// —— 前置检查：CLI 与工作区运行时依赖都需要构建产物。
+for (const pkg of ['core', 'adapters', 'server', 'cli']) {
+  const entry = `packages/${pkg}/dist/index.js`
+  if (!existsSync(join(repoRoot, entry))) {
+    die(`missing build artifact: ${entry}\nrun \`pnpm build\` first, then retry`)
   }
 }
-const tsxBin = resolveTsx()
-if (tsxBin === null) die('cannot resolve tsx binary\nrun `pnpm install` first, then retry')
 
 // ① 临时项目（保留现场，不自动删除）
-const tmp = mkdtempSync(join(tmpdir(), 'caesarflow-verify-'))
+const tmp = mkdtempSync(join(tmpdir(), 'recastflow-verify-'))
 console.log(`[1/4] tmp project: ${tmp}`)
 
 // ② example pipeline 拷入（与真实用户项目一致的相对路径）
@@ -79,7 +68,7 @@ console.log('[2/4] pipeline copied: pipelines/example.cf.yaml')
 // 是部署成功，带病验证只会产生噪音结论）
 console.log('[3/4] deploying example pipeline into tmp project...')
 const deploy = await new Promise((resolveDeploy) => {
-  const child = spawn(tsxBin, [cliPath, 'deploy', join(tmp, 'pipelines/example.cf.yaml'), '--yes'], {
+  const child = spawn(process.execPath, [cliPath, 'deploy', join(tmp, 'pipelines/example.cf.yaml'), '--yes'], {
     cwd: tmp,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -94,7 +83,7 @@ const deploy = await new Promise((resolveDeploy) => {
     err += c
   })
   child.on('error', (e) => die(`cannot spawn cli deploy: ${e.message}`))
-  child.on('exit', (code) => resolveDeploy({ code, out, err }))
+  child.on('close', (code) => resolveDeploy({ code, out, err }))
 })
 if (deploy.code !== 0) {
   console.error(`deploy failed (exit ${deploy.code}); stderr tail:\n${deploy.err.split('\n').slice(-20).join('\n')}`)

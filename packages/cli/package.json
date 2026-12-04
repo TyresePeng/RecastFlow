@@ -1,22 +1,27 @@
 {
-  "name": "@caesarflow/cli",
+  "name": "@tyrese_guo_peng/recastflow",
   "version": "0.1.0",
+  "description": "Turn AI coding sessions into visual, reusable workflows for Claude Code and OpenCode.",
+  "repository": { "type": "git", "url": "git+https://github.com/TyresePeng/RecastFlow.git", "directory": "packages/cli" },
   "license": "MIT",
+  "engines": { "node": ">=22.16.0" },
+  "files": ["dist", "scripts/postinstall.mjs", "LICENSE", "THIRD_PARTY_NOTICES.md"],
   "type": "module",
   "bin": {
-    "caesarflow": "dist/index.js"
+    "recastflow": "dist/index.js"
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
+    "prepack": "node ../../scripts/stage-npm-pack.mjs",
     "test": "vitest run",
     "postinstall": "node scripts/postinstall.mjs"
   },
   "dependencies": {
-    "@caesarflow/adapters": "workspace:*",
-    "@caesarflow/core": "workspace:*",
-    "@caesarflow/server": "workspace:*",
+    "@tyrese_guo_peng/recastflow-adapters": "workspace:*",
+    "@tyrese_guo_peng/recastflow-core": "workspace:*",
+    "@tyrese_guo_peng/recastflow-server": "workspace:*",
     "@clack/prompts": "^1.9.0",
     "commander": "^12.0.0",
     "yaml": "^2.9.1"

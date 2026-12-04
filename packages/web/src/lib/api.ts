@@ -11,12 +11,12 @@
  *   判别载荷（invalid-dsl / invalid-targets / missing-templates）与 400 的
  *   confirm 提示都完整挂在 payload 上，UI 按需收窄渲染。
  * - 204 无响应体 → resolve undefined（仅 DELETE）。
- * - DTO 类型：能从 @caesarflow/core 导入的（FileDiff/ValidationIssue/
+ * - DTO 类型：能从 @tyrese_guo_peng/recastflow-core 导入的（FileDiff/ValidationIssue/
  *   SessionRun 等）直接导入；server 裁剪层特有的形状（PlanDTO/
  *   SessionSummary/TemplateDTO）按 server.ts 的定义镜像声明——server 包
  *   内部类型未导出，避免 web 依赖 server 运行时。
  */
-import type { CliId, CompiledFile, FileDiff, NodeState, SessionEvent, SessionRun, SessionStatus, Target, ValidationIssue } from '@caesarflow/core'
+import type { CliId, CompiledFile, FileDiff, NodeState, SessionEvent, SessionRun, SessionStatus, Target, ValidationIssue } from '@tyrese_guo_peng/recastflow-core'
 
 
 /**

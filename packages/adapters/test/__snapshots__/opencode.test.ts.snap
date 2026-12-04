@@ -13,7 +13,7 @@ Write a concise spec (problem, goals, non-goals, acceptance criteria) to the art
 
 ## Flow
 - Upstream: No upstream node. Gather requirements from the user request.
-- Your artifact: write your result to docs/caesarflow/feature-dev/specify.md.
+- Your artifact: write your result to docs/recastflow/feature-dev/specify.md.
 - Downstream: plan. After finishing, hand off there.
 ",
     "path": ".opencode/agent/specify.md",
@@ -28,8 +28,8 @@ mode: 'subagent'
 Turn the upstream spec into a step-by-step implementation plan with file-level changes and risks.
 
 ## Flow
-- Upstream: specify. Read their artifacts under docs/caesarflow/feature-dev/ before starting.
-- Your artifact: write your result to docs/caesarflow/feature-dev/plan.md.
+- Upstream: specify. Read their artifacts under docs/recastflow/feature-dev/ before starting.
+- Your artifact: write your result to docs/recastflow/feature-dev/plan.md.
 - Downstream: human-review. After finishing, hand off there.
 ",
     "path": ".opencode/agent/plan.md",
@@ -44,8 +44,8 @@ mode: 'subagent'
 Implement exactly the assigned task from the plan. Keep changes minimal and consistent with existing style.
 
 ## Flow
-- Upstream: human-review. Read their artifacts under docs/caesarflow/feature-dev/ before starting.
-- Your artifact: write your result to docs/caesarflow/feature-dev/implement.md.
+- Upstream: human-review. Read their artifacts under docs/recastflow/feature-dev/ before starting.
+- Your artifact: write your result to docs/recastflow/feature-dev/implement.md.
 - Downstream: none. This is the final step.
 ",
     "path": ".opencode/agent/implement.md",
@@ -55,7 +55,7 @@ Implement exactly the assigned task from the plan. Keep changes minimal and cons
 标准特性开发流程（spec-kit 式阶段门禁）
 
 Execute the following steps strictly in order. All artifacts go under
-docs/caesarflow/feature-dev/<node-id>.md. Read upstream artifacts before each step.
+docs/recastflow/feature-dev/<node-id>.md. Read upstream artifacts before each step.
 
 1. specify: agent (spec-writer) — delegate via the subagent named "specify"
 2. plan: agent (planner) — delegate via the subagent named "plan"
@@ -71,8 +71,8 @@ At every human gate, stop and wait for the user. Do not skip gates.",
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
-// caesarflow session-event emitter (v2: full-tool telemetry + node events).
-// opencode 1.19.0 calls the spawn tool "task"; v2 renamed it "subagent". Both accepted. V1 plugin API pinned here — Plan 3 supersedes with caesarflow hook.
+// recastflow session-event emitter (v2: full-tool telemetry + node events).
+// opencode 1.19.0 calls the spawn tool "task"; v2 renamed it "subagent". Both accepted. V1 plugin API pinned here — Plan 3 supersedes with recastflow hook.
 // Verified at source level against @opencode-ai/plugin 1.19.0 d.ts
 // (docs/superpowers/spikes/2026-11-18-hooks-spike.md); the spawn tool args
 // shape is INFERRED, not source-verified — the spike only confirmed the hook
@@ -124,7 +124,7 @@ const metadataOf = (tool: string, args: unknown): Record<string, string> => {
 
 const writeRecord = async (sessionID: string, record: Record<string, unknown>): Promise<void> => {
   // NOTE: assumes opencode is launched at the project root; a subdirectory
-  // launch writes to <subdir>/.caesarflow/sessions. Plan 3's "caesarflow
+  // launch writes to <subdir>/.caesarflow/sessions. Plan 3's "recastflow
   // hook" will resolve the root by walking up for .caesarflow/ instead.
   const dir = join(process.cwd(), '.caesarflow', 'sessions')
   await mkdir(dir, { recursive: true })
@@ -197,8 +197,8 @@ description: 'Git branch/commit workflow skill'
 Work on a dedicated branch per feature (e.g. feat/<short-name>). Commit in conventional-commit style (feat:, fix:, docs:, refactor:, test:, chore:). Before opening a PR, verify the checklist: tests pass, lint clean, docs updated, no leftover debug code.
 
 ## Flow
-- Upstream: prep. Read their artifacts under docs/caesarflow/mixed-demo/ before starting.
-- Your artifact: write your result to docs/caesarflow/mixed-demo/flow.md.
+- Upstream: prep. Read their artifacts under docs/recastflow/mixed-demo/ before starting.
+- Your artifact: write your result to docs/recastflow/mixed-demo/flow.md.
 - Downstream: auto. After finishing, hand off there.
 ",
     "path": ".opencode/skills/git-workflow/SKILL.md",
@@ -215,7 +215,7 @@ Ensure the "task" tool is available to this wrapper.
 
 ## Flow
 - Upstream: No upstream node. Gather requirements from the user request.
-- Your artifact: write your result to docs/caesarflow/mixed-demo/custom.md.
+- Your artifact: write your result to docs/recastflow/mixed-demo/custom.md.
 - Downstream: auto. After finishing, hand off there.
 ",
     "path": ".opencode/agent/custom.md",
@@ -224,7 +224,7 @@ Ensure the "task" tool is available to this wrapper.
     "content": "# pipeline mixed-demo
 
 Execute the following steps strictly in order. All artifacts go under
-docs/caesarflow/mixed-demo/<node-id>.md. Read upstream artifacts before each step.
+docs/recastflow/mixed-demo/<node-id>.md. Read upstream artifacts before each step.
 
 1. prep: run command: git checkout -b feature
 2. custom: agent (legacy-reviewer) — delegate via the subagent named "custom"
@@ -237,8 +237,8 @@ docs/caesarflow/mixed-demo/<node-id>.md. Read upstream artifacts before each ste
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
-// caesarflow session-event emitter (v2: full-tool telemetry + node events).
-// opencode 1.19.0 calls the spawn tool "task"; v2 renamed it "subagent". Both accepted. V1 plugin API pinned here — Plan 3 supersedes with caesarflow hook.
+// recastflow session-event emitter (v2: full-tool telemetry + node events).
+// opencode 1.19.0 calls the spawn tool "task"; v2 renamed it "subagent". Both accepted. V1 plugin API pinned here — Plan 3 supersedes with recastflow hook.
 // Verified at source level against @opencode-ai/plugin 1.19.0 d.ts
 // (docs/superpowers/spikes/2026-11-18-hooks-spike.md); the spawn tool args
 // shape is INFERRED, not source-verified — the spike only confirmed the hook
@@ -290,7 +290,7 @@ const metadataOf = (tool: string, args: unknown): Record<string, string> => {
 
 const writeRecord = async (sessionID: string, record: Record<string, unknown>): Promise<void> => {
   // NOTE: assumes opencode is launched at the project root; a subdirectory
-  // launch writes to <subdir>/.caesarflow/sessions. Plan 3's "caesarflow
+  // launch writes to <subdir>/.caesarflow/sessions. Plan 3's "recastflow
   // hook" will resolve the root by walking up for .caesarflow/ instead.
   const dir = join(process.cwd(), '.caesarflow', 'sessions')
   await mkdir(dir, { recursive: true })

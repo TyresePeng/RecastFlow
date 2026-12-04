@@ -1,11 +1,13 @@
 {
-  "name": "@caesarflow/adapters",
+  "name": "@tyrese_guo_peng/recastflow-adapters",
   "version": "0.1.0",
   "license": "MIT",
+  "engines": { "node": ">=22.16.0" },
+  "files": ["dist", "LICENSE", "THIRD_PARTY_NOTICES.md"],
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "scripts": { "build": "tsc", "test": "vitest run" },
-  "dependencies": { "@caesarflow/core": "workspace:*" },
+  "scripts": { "build": "tsc", "test": "vitest run", "prepack": "node ../../scripts/stage-npm-pack.mjs" },
+  "dependencies": { "@tyrese_guo_peng/recastflow-core": "workspace:*" },
   "devDependencies": { "vitest": "^2.1.0" }
 }

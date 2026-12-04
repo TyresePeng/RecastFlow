@@ -39,7 +39,7 @@ const refreshing = ref(false)
  * 消息保留原文；非 Error 值（throw 的裸字符串等）兜底固定中文文案，绝不
  * 展示原始载荷。 */
 function describeError(e: unknown): string {
-  if (e instanceof ApiError && e.status === 0) return '网络错误：无法连接 caesarflow server'
+  if (e instanceof ApiError && e.status === 0) return '网络错误：无法连接 recastflow server'
   if (e instanceof Error) return e.message
   return '切换项目失败'
 }

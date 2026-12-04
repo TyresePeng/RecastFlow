@@ -86,8 +86,8 @@ const NAV = [
     <a class="cf-skip" href="#workspace-content">跳到主内容</a>
     <aside class="sidebar" data-testid="app-sidebar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">cf</span>
-        <span data-testid="nav-logo" class="logo">caesarFlow</span>
+        <span class="brand-mark" aria-hidden="true">rf</span>
+        <span data-testid="nav-logo" class="logo">RecastFlow</span>
       </div>
       <nav class="nav" aria-label="主导航">
         <RouterLink

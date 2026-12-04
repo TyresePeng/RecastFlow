@@ -29,7 +29,7 @@ import {
   appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, parse, resolve } from 'node:path'
 
 const COMMAND_LIMIT = 200
@@ -107,8 +107,9 @@ function atomicJson(file, value) {
   try {
     writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
     renameSync(temporary, file)
-  } finally {
-    try { rmSync(temporary, { force: true }) } catch {}
+  } catch (error) {
+    try { if (existsSync(temporary)) rmSync(temporary, { force: true }) } catch {}
+    throw error
   }
 }
 
@@ -163,7 +164,9 @@ function wakeService() {
     } catch {}
     const lock = { pid: null, startedAt: nowIso() }
     const child = spawn(nodePath, [launcher], {
+      cwd: tmpdir(),
       detached: true,
+      windowsHide: true,
       stdio: logFd === null ? 'ignore' : ['ignore', logFd, logFd],
       env: { ...process.env, CAESARFLOW_HOME: root, CAESARFLOW_GLOBAL_SERVICE: '1' },
     })

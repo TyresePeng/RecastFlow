@@ -3,7 +3,7 @@
  * 复用的纯文本拼装函数（spec §4 的落地）。
  *
  * 职责边界：
- * - {@link artifactPath}：节点产物路径约定（docs/caesarflow/<pipeline>/<node>.md）
+ * - {@link artifactPath}：节点产物路径约定（docs/recastflow/<pipeline>/<node>.md）
  * - {@link renderFrontmatter}：agent/skill/command 文件头的 YAML frontmatter 渲染，
  *   标量一律单引号包裹（内嵌单引号按 YAML 规则双写），并跳过 undefined / 空串 / 空数组字段
  * - {@link flowSection}：节点级"流程上下文段"（上游产物在哪、你产出什么、
@@ -19,11 +19,11 @@
  * 与后续 adapter 复用。
  */
 import { execFile } from 'node:child_process'
-import type { NormalizedPipelineEdge, Pipeline, PipelineNode } from '@caesarflow/core'
-import { normalizeEdge, topoOrder } from '@caesarflow/core'
+import type { NormalizedPipelineEdge, Pipeline, PipelineNode } from '@tyrese_guo_peng/recastflow-core'
+import { normalizeEdge, topoOrder } from '@tyrese_guo_peng/recastflow-core'
 
 /** 产物根目录约定：所有编译出的节点产物都落在该目录下。 */
-export const ARTIFACT_ROOT = 'docs/caesarflow'
+export const ARTIFACT_ROOT = 'docs/recastflow'
 
 /** 节点产物路径：<root>/<pipeline>/<node>.md。 */
 export function artifactPath(pipelineName: string, nodeId: string): string {
@@ -146,7 +146,7 @@ export function flowSection(p: Pipeline, node: PipelineNode): string {
   }
   for (const edge of conditionalDowns) parts.push(outgoingBranchInstruction(edge))
   if (conditionalUps.length > 0 || conditionalDowns.length > 0) {
-    parts.push('Branch semantics: conditions are prompt-level soft constraints for the CLI/agent, not server-side scheduling by caesarflow.')
+    parts.push('Branch semantics: conditions are prompt-level soft constraints for the CLI/agent, not server-side scheduling by recastflow.')
   }
   return parts.map(s => `- ${s}`).join('\n')
 }
@@ -168,7 +168,7 @@ export function entryCommand(p: Pipeline): string {
   )
   if (edges.some(edge => edge.when !== 'always')) {
     lines.push(
-      'Conditional branches are prompt-level soft constraints for the CLI/agent, not server-side scheduling or execution by caesarflow. Evaluate each condition and skip non-matching branches.',
+      'Conditional branches are prompt-level soft constraints for the CLI/agent, not server-side scheduling or execution by recastflow. Evaluate each condition and skip non-matching branches.',
       '',
     )
   }

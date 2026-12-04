@@ -10,7 +10,7 @@
  *    deploy 落盘、sessions 状态色各步骤的共享输入。另注册第二项目根
  *    project-b（嵌套子目录 + 单节点 beta pipeline）供项目切换冒烟。
  * 3. buildServer({ projectRoot, projects, webDist }) 起**真实** server——
- *    与生产 `caesarflow ui` 完全同一条链路（含 chokidar 会话聚合），listen
+ *    与生产 `recastflow ui` 完全同一条链路（含 chokidar 会话聚合），listen
  *    127.0.0.1 随机端口（不与常用端口冲突）。
  * 4. base URL 与项目根经 process.env 传给 worker 进程（worker 在
  *    globalSetup 完成后才 spawn，环境变量自然继承）。
@@ -23,7 +23,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildServer } from '@caesarflow/server/server'
+import { buildServer } from '@tyrese_guo_peng/recastflow-server/server'
 
 /** web 构建产物目录（相对本文件定位，与 vite.config 的 webDist 判据一致）。 */
 const webDist = fileURLToPath(new URL('../dist', import.meta.url))
@@ -72,7 +72,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     )
   }
 
-  const projectRoot = mkdtempSync(join(tmpdir(), 'caesarflow-e2e-'))
+  const projectRoot = mkdtempSync(join(tmpdir(), 'recastflow-e2e-'))
   mkdirSync(join(projectRoot, 'pipelines'), { recursive: true })
   mkdirSync(join(projectRoot, '.caesarflow', 'sessions'), { recursive: true })
   writeFileSync(join(projectRoot, 'pipelines', 'demo.cf.yaml'), DEMO_YAML)

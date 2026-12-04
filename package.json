@@ -1,14 +1,15 @@
 {
-  "name": "caesarflow-monorepo",
+  "name": "recastflow-monorepo",
   "private": true,
   "license": "MIT",
   "engines": { "node": ">=22.16.0" },
   "packageManager": "pnpm@10.12.1",
   "scripts": {
     "test": "pnpm -r build && vitest run",
-    "build": "pnpm -r --filter './packages/*' run build",
+    "build": "pnpm -r run build",
     "lint": "eslint .",
-    "e2e": "pnpm --filter @caesarflow/web exec playwright test",
+    "e2e": "pnpm --filter @tyrese_guo_peng/recastflow-web exec playwright test",
+    "pack:release": "pnpm --filter @tyrese_guo_peng/recastflow... pack --recursive",
     "verify:hooks": "node scripts/verify-hooks.mjs"
   },
   "devDependencies": {

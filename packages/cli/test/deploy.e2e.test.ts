@@ -6,15 +6,14 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const cli = resolve(here, '../src/index.ts')
-const tsxBin = resolve(here, '../node_modules/.bin/tsx')
+const cli = resolve(here, '../dist/index.js')
 const repoRoot = resolve(here, '../../../')
 
 // 子进程以 pipe 捕获输出；exit 1 时 execFileSync 抛错，从异常对象中取回
 // status/stdout/stderr，让非零退出像正常结果一样可断言
 function run(args: string[], cwd: string): { status: number; stdout: string; stderr: string } {
   try {
-    const stdout = execFileSync(tsxBin, [cli, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const stdout = execFileSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     return { status: 0, stdout, stderr: '' }
   } catch (e: unknown) {
     const err = e as { status: number; stdout: string; stderr: string }
@@ -25,16 +24,16 @@ function run(args: string[], cwd: string): { status: number; stdout: string; std
 // 每个用例独立 mkdtemp 项目根：deploy/rollback 会真实写盘，互相不能污染；
 // 仓库内 example.cf.yaml 原样拷入，保持与真实用户项目一致的相对路径
 function makeProject(): string {
-  const root = mkdtempSync(join(tmpdir(), 'caesarflow-deploy-'))
+  const root = mkdtempSync(join(tmpdir(), 'recastflow-deploy-'))
   mkdirSync(join(root, 'pipelines'), { recursive: true })
   const example = readFileSync(join(repoRoot, 'pipelines/example.cf.yaml'), 'utf8')
   writeFileSync(join(root, 'pipelines/example.cf.yaml'), example)
   return root
 }
 
-// caesarflow deploy / rollback 端到端测试：不经 mock，直接以 tsx 起真实 CLI
+// recastflow deploy / rollback 端到端测试：直接运行构建后的 CLI
 // 进程，在临时项目根里走完「编译 → diff 预览 → 确认 → 写盘 → 备份 → 回滚」全链路
-describe('caesarflow deploy (e2e)', () => {
+describe('recastflow deploy (e2e)', () => {
   it('deploys to all pipeline targets with --yes', () => {
     const root = makeProject()
     try {

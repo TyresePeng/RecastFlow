@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http'
-import type { SessionEvent, SessionRun } from '@caesarflow/core'
+import type { SessionEvent, SessionRun } from '@tyrese_guo_peng/recastflow-core'
 
 /** Use one cursor per connection; a new connection or rewritten log starts with a snapshot. */
 export function streamSession(raw: ServerResponse, getRun: () => SessionRun | undefined, delta: boolean) {

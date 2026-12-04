@@ -2,7 +2,7 @@
  * @file 会话聚合存储（server 侧进度模型，设计文档 §5.3）：从
  * `.caesarflow/sessions/<sessionId>.jsonl` 追加日志聚合出 SessionRun。
  *
- * 职责边界：聚合/重放逻辑全部复用 @caesarflow/core 的纯函数
+ * 职责边界：聚合/重放逻辑全部复用 @tyrese_guo_peng/recastflow-core 的纯函数
  * （parseSessionFile 宽容解析 + applyEvent 状态机 reducer）——本文件只做
  * 内存态管理（get-or-create）、磁盘增量读取（offset 追踪）与变更通知
  * （SSE 推送用）。解析对坏行宽容（空行/非 JSON/未知事件直接跳过）：写入方
@@ -10,9 +10,9 @@
  * 进度数据（core/session.ts 的前向兼容设计）。
  */
 import { closeSync, existsSync, fstatSync, openSync, readSync, readdirSync } from 'node:fs'
-import { basename, join } from 'node:path'
-import { applyEvents, emptyRun, parseSessionFile } from '@caesarflow/core'
-import type { SessionRun } from '@caesarflow/core'
+import { basename, join, resolve } from 'node:path'
+import { applyEvents, emptyRun, parseSessionFile } from '@tyrese_guo_peng/recastflow-core'
+import type { SessionRun } from '@tyrese_guo_peng/recastflow-core'
 
 /** 会话文件扩展名：sessions 目录下只认 *.jsonl，其余文件（临时文件等）忽略 */
 const SESSION_SUFFIX = '.jsonl'
@@ -43,6 +43,8 @@ export class SessionStore {
    */
   ingestFile(filePath: string): void {
     if (!filePath.endsWith(SESSION_SUFFIX)) return
+    // Chokidar uses forward slashes even on Windows. Share offsets with disk replay.
+    filePath = resolve(filePath)
     let fd: number | undefined
     try {
       const sessionId = basename(filePath, SESSION_SUFFIX)
@@ -103,7 +105,7 @@ export class SessionStore {
   /** 文件删除时同步移除内存会话，并通知列表/SSE 快照刷新。 */
   removeFile(filePath: string): void {
     if (!filePath.endsWith(SESSION_SUFFIX)) return
-    this.readOffsets.delete(filePath)
+    this.readOffsets.delete(resolve(filePath))
     const sessionId = basename(filePath, SESSION_SUFFIX)
     if (!this.runs.delete(sessionId)) return
     this.notify(sessionId)

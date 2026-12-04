@@ -17,8 +17,8 @@
  * 都依赖此确定性；projectRoot 只用于只读解析项目本地技能（本地 > 内置）。
  */
 import { existsSync } from 'node:fs'
-import type { CliAdapter, CompiledFile, DetectResult } from '@caesarflow/core'
-import type { Pipeline, PipelineNode } from '@caesarflow/core'
+import type { CliAdapter, CompiledFile, DetectResult } from '@tyrese_guo_peng/recastflow-core'
+import type { Pipeline, PipelineNode } from '@tyrese_guo_peng/recastflow-core'
 import { BUILTIN_AGENT_TEMPLATES, resolveSkillContent } from './templates.js'
 import { assertSafeSegment, delegateBody, detectDetails, entryCommand, flowSection, renderFrontmatter, which } from './shared.js'
 
@@ -87,8 +87,8 @@ export const PLUGIN_SOURCE = `import type { Plugin } from '@opencode-ai/plugin'
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
-// caesarflow session-event emitter (v2: full-tool telemetry + node events).
-// opencode 1.19.0 calls the spawn tool "task"; v2 renamed it "subagent". Both accepted. V1 plugin API pinned here — Plan 3 supersedes with caesarflow hook.
+// recastflow session-event emitter (v2: full-tool telemetry + node events).
+// opencode 1.19.0 calls the spawn tool "task"; v2 renamed it "subagent". Both accepted. V1 plugin API pinned here — Plan 3 supersedes with recastflow hook.
 // Verified at source level against @opencode-ai/plugin 1.19.0 d.ts
 // (docs/superpowers/spikes/2026-11-18-hooks-spike.md); the spawn tool args
 // shape is INFERRED, not source-verified — the spike only confirmed the hook
@@ -140,7 +140,7 @@ const metadataOf = (tool: string, args: unknown): Record<string, string> => {
 
 const writeRecord = async (sessionID: string, record: Record<string, unknown>): Promise<void> => {
   // NOTE: assumes opencode is launched at the project root; a subdirectory
-  // launch writes to <subdir>/.caesarflow/sessions. Plan 3's "caesarflow
+  // launch writes to <subdir>/.caesarflow/sessions. Plan 3's "recastflow
   // hook" will resolve the root by walking up for .caesarflow/ instead.
   const dir = join(process.cwd(), '.caesarflow', 'sessions')
   await mkdir(dir, { recursive: true })

@@ -6,8 +6,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { projectIdForRoot } from '@caesarflow/core'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { projectIdForRoot } from '@tyrese_guo_peng/recastflow-core'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   bindGlobal, diagnoseGlobal, globalPaths, LAUNCH_AGENT_LABEL, shouldAutoBind, unbindGlobal,
 } from '../src/global-install.js'
@@ -29,7 +29,7 @@ beforeEach(() => {
   mkdirSync(project, { recursive: true })
 })
 
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
 
 function bind(): ReturnType<typeof globalPaths> {
   return bindGlobal({ homeDir, dataRoot, serverEntry: join(root, 'server.mjs'), platform: 'linux' }).paths
@@ -74,7 +74,7 @@ describe('global binding', () => {
     expect(settings.model).toBe('opus')
     expect(JSON.stringify(settings.hooks.PreToolUse)).toContain('echo mine')
     expect(JSON.stringify(settings.hooks)).toContain(GLOBAL_COMMAND_FINGERPRINT)
-    expect(JSON.stringify(settings.hooks)).toContain(paths.recorder)
+    expect(JSON.stringify(settings.hooks)).toContain(JSON.stringify(paths.recorder).slice(1, -1))
     expect(JSON.stringify(settings.hooks)).not.toContain('server.mjs')
     expect(readFileSync(paths.opencodePlugin, 'utf8')).toContain(pathToFileURL(paths.recorder).href)
     expect(readFileSync(paths.opencodePlugin, 'utf8')).toContain("'event'")
@@ -103,22 +103,24 @@ describe('global binding', () => {
     const paths = bind()
     // claude: settings.json 新增 bootstrap 条目（matcher startup|clear|compact）
     const settings = JSON.parse(readFileSync(paths.claudeSettings, 'utf8')) as {
-      hooks: Record<string, Array<{ matcher?: string; hooks: Array<{ command: string }> }>>
+      hooks: Record<string, Array<{ matcher?: string; hooks: Array<{ command: string; args?: string[] }> }>>
     }
     const bootstrapEntries = settings.hooks.SessionStart.filter((entry) =>
       JSON.stringify(entry).includes(BOOTSTRAP_COMMAND_FINGERPRINT))
     expect(bootstrapEntries).toHaveLength(1)
     expect(bootstrapEntries[0]?.matcher).toBe('startup|clear|compact')
-    const command = bootstrapEntries[0]?.hooks[0]?.command ?? ''
-    expect(command.startsWith('node ')).toBe(true)
-    expect(command).toContain(paths.bootstrap)
-    expect(command).toContain(`--${BOOTSTRAP_COMMAND_FINGERPRINT}`)
+    const hook = bootstrapEntries[0]?.hooks[0]
+    if (process.platform === 'win32') {
+      expect(hook).toMatchObject({ command: process.execPath, args: [paths.bootstrap, `--${BOOTSTRAP_COMMAND_FINGERPRINT}`] })
+    } else {
+      expect(hook?.command).toContain(`node '${paths.bootstrap}' --${BOOTSTRAP_COMMAND_FINGERPRINT}`)
+    }
     // shim 落盘且自包含
     expect(readFileSync(paths.bootstrap, 'utf8')).toContain('caesarflow:bootstrap')
     // opencode: AGENTS.md 托管段初始化（占位文案）
     const agents = readFileSync(paths.opencodeAgents, 'utf8')
     expect(agents).toContain('CAESARFLOW_SKILLS_START')
-    expect(agents).toContain('caesarflow deployed skills')
+    expect(agents).toContain('recastflow deployed skills')
     // 幂等：重复 bind 不产生变更
     const agentsBefore = agents
     const second = bindGlobal({ homeDir, dataRoot, serverEntry: join(root, 'server.mjs'), platform: 'linux' })
@@ -361,7 +363,7 @@ describe('global recorder', () => {
     expect(readFileSync(eventFile(), 'utf8')).toBe(before)
   })
 
-  it('persists events even when the detached service entry is broken', () => {
+  it('persists events even when the detached service entry is broken', async () => {
     const paths = bindGlobal({ homeDir, dataRoot, serverEntry: join(root, 'missing-server.mjs'), platform: 'linux' }).paths
     const result = runClaude(paths, {
       session_id: 'session-1', hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/tmp/a' },
@@ -369,6 +371,11 @@ describe('global recorder', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(readEvents()[1]).toMatchObject({ event: 'tool_start', tool: 'Read' })
     expect(readdirSync(join(dataRoot, 'projects'))).toHaveLength(1)
+    await vi.waitFor(() => {
+      expect(readFileSync(paths.serviceLog, 'utf8')).toContain('ERR_MODULE_NOT_FOUND')
+      const { pid } = JSON.parse(readFileSync(join(dataRoot, 'server.lock'), 'utf8')) as { pid: number }
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+    }, { timeout: 5_000 })
   })
 })
 
@@ -452,6 +459,23 @@ describe('global autostart (darwin)', () => {
 })
 
 describe('global autostart (win32)', () => {
+  it.skipIf(process.platform !== 'win32')('launches the service shim with Unicode paths via Windows Script Host', () => {
+    const spacedRoot = join(root, '台 空格')
+    const entry = join(root, 'service-entry.mjs')
+    const marker = join(root, 'started.txt')
+    const paths = bindGlobal({ homeDir, dataRoot: spacedRoot, serverEntry: entry, platform: 'win32' }).paths
+    writeFileSync(entry, `import { writeFileSync, unlinkSync } from 'node:fs'
+      writeFileSync(${JSON.stringify(marker)}, process.env.CAESARFLOW_HOME)
+      unlinkSync(${JSON.stringify(paths.service)})
+    `)
+    // Shorten the supervisor's next check after the test shim removes itself.
+    const script = readFileSync(paths.winAutostart, 'utf8').replace('WScript.Sleep 30000', 'WScript.Sleep 10')
+    writeFileSync(paths.winAutostart, script)
+    const result = spawnSync('cscript.exe', ['//Nologo', '//B', '//T:5', paths.winAutostart], { encoding: 'utf8', windowsHide: true })
+    expect(result.status, result.stderr || result.error?.message).toBe(0)
+    expect(readFileSync(marker, 'utf8')).toBe(spacedRoot)
+  })
+
   it('installs a startup-folder vbs supervisor and keeps it idempotent', () => {
     const paths = bindGlobal({ homeDir, dataRoot, serverEntry: join(root, 'server.mjs'), platform: 'win32' }).paths
     expect(existsSync(paths.winAutostart)).toBe(true)

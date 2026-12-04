@@ -12,7 +12,7 @@
  */
 import { computed } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
-import type { NodeState } from '@caesarflow/core'
+import type { NodeState } from '@tyrese_guo_peng/recastflow-core'
 import type { GraphNode } from '../lib/graph'
 
 const props = defineProps<{

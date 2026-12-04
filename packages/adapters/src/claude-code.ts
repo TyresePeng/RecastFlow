@@ -16,8 +16,8 @@
  * 都依赖此确定性；projectRoot 只用于**只读**解析项目本地技能。
  */
 import { existsSync } from 'node:fs'
-import type { CliAdapter, CompiledFile, DetectResult } from '@caesarflow/core'
-import type { Pipeline, PipelineNode } from '@caesarflow/core'
+import type { CliAdapter, CompiledFile, DetectResult } from '@tyrese_guo_peng/recastflow-core'
+import type { Pipeline, PipelineNode } from '@tyrese_guo_peng/recastflow-core'
 import { BUILTIN_AGENT_TEMPLATES, resolveSkillContent } from './templates.js'
 import { assertSafeSegment, delegateBody, detectDetails, entryCommand, flowSection, renderFrontmatter, which } from './shared.js'
 
@@ -86,12 +86,12 @@ function skillFile(p: Pipeline, n: PipelineNode & { type: 'skill' }, projectRoot
  *   会在时间线上产生双重记录。
  * - tool_done 只写工具名、不含 ok/fail：PostToolUse 载荷无可靠结果状态
  *   （tool_response 形状随版本漂移，判定失败会把猜测写进日志）——失败可见性
- *   是已知局限，留待 Plan 3 的 `caesarflow hook` 统一协议时补。
+ *   是已知局限，留待 Plan 3 的 `recastflow hook` 统一协议时补。
  *
  * deploy 与 observe 安装的是同一份脚本（"安装即监控"）。JSON 解析栈与 v1
  * 相同（node 内置 JSON.parse，不引入 jq/bash 依赖）。
  *
- * 边界说明：这是 Plan 2 的独立过渡脚本——Plan 3 将以 `caesarflow hook` 子命令取代
+ * 边界说明：这是 Plan 2 的独立过渡脚本——Plan 3 将以 `recastflow hook` 子命令取代
  * （stdin JSON 协议相同；node_done 与最近 node_start 的配对归属逻辑在彼处完善）。
  *
  * 真机验证遗留 TODO：hooks spike（docs/superpowers/spikes/2026-11-18-hooks-spike.md）
@@ -103,7 +103,7 @@ function skillFile(p: Pipeline, n: PipelineNode & { type: 'skill' }, projectRoot
  * 任一环节失败都静默 exit 0，不产生 stderr 输出。
  */
 export const HOOK_SCRIPT = `#!/usr/bin/env node
-// caesarflow hook emitter (v2: full-tool telemetry + node events).
+// recastflow hook emitter (v2: full-tool telemetry + node events).
 // - Node events: SubagentStart/SubagentStop (preferred) + PreToolUse on Task|Agent
 //   as fallback for older CLIs without Subagent* events.
 // - Tool events (Plan 6 observatory): PreToolUse/PostToolUse on ALL tools emit
@@ -148,7 +148,7 @@ const asNode = (v) => (typeof v === 'string' && v.length > 0 ? v : null)
 
 const writeEvent = async (sessionId, event) => {
   // NOTE: assumes claude is launched at the project root; a subdirectory launch
-  // writes to <subdir>/.caesarflow/sessions. Plan 3's \`caesarflow hook\` will
+  // writes to <subdir>/.caesarflow/sessions. Plan 3's \`recastflow hook\` will
   // resolve the root by walking up for .caesarflow/ instead.
   const dir = join(process.cwd(), '.caesarflow', 'sessions')
   await mkdir(dir, { recursive: true })
@@ -203,23 +203,23 @@ process.stdin.on('end', async () => {
 
 /**
  * settings.json 产物路径常量：claude-code 的 hooks 注册文件。compile 产出
- * "caesarflow 全量 hooks 段"内容，deploy 时经 {@link mergeClaudeSettings} 与
+ * "recastflow 全量 hooks 段"内容，deploy 时经 {@link mergeClaudeSettings} 与
  * 用户已有文件合并（见 flow.ts 的合并写说明）。
  */
 export const CLAUDE_SETTINGS_PATH = '.claude/settings.json'
 
 /**
- * caesarflow 拥有的 hooks 事件集合（compile 产出的 keys）。合并写时以
- * {@link HOOK_COMMAND_MARKER} 识别磁盘上的 caesarflow 旧条目（含该标记的
+ * recastflow 拥有的 hooks 事件集合（compile 产出的 keys）。合并写时以
+ * {@link HOOK_COMMAND_MARKER} 识别磁盘上的 recastflow 旧条目（含该标记的
  * hook entry 一律视为本工具所有、先剔除再追加新条目——替换语义），用户
  * 手工添加的其它 hooks 不受影响。
  */
 const CAESARFLOW_HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop'] as const
 
 /**
- * caesarflow hook 条目的产物指纹（合并写时识别本工具拥有的条目）。选定部署的
+ * recastflow hook 条目的产物指纹（合并写时识别本工具拥有的条目）。选定部署的
  * hook 上报脚本文件名 {@link HOOK_SCRIPT}（`.claude/hooks/caesarflow-report.mjs`，
- * 经 {@link observerArtifacts} 注册的安装产物之一）——宽泛的 `caesarflow` 子串会把
+ * 经 {@link observerArtifacts} 注册的安装产物之一）——宽泛的 `recastflow` 子串会把
  * 用户 hook 路径恰含该字样的条目误判为本工具所有而剔除；产物文件名是本工具
  * 独有、用户条目不会命中的强指纹。
  */
@@ -232,10 +232,10 @@ const HOOK_COMMAND_MARKER = 'caesarflow-report.mjs'
  *   JSON（如手滑写成 `[]`）一律视为空对象——deploy 绝不被用户的手改文件
  *   阻塞，且坏文件被 v2 结构替换后自动"修复"。
  * - 保留全部既有顶层键（model/permissions 等）与用户自己的 hooks 条目；
- * - 只更新 caesarflow 拥有的条目：先按 {@link HOOK_COMMAND_MARKER} 从既有
+ * - 只更新 recastflow 拥有的条目：先按 {@link HOOK_COMMAND_MARKER} 从既有
  *   hooks 里剔除本工具旧条目（替换语义、幂等的关键），再追加 compile 产出
  *   的新条目。识别方式选定 hook command 里的产物脚本名 `caesarflow-report.mjs`
- *   ——matcher/事件名都可能被用户仿写，宽泛子串（如 `caesarflow`）还会误伤
+ *   ——matcher/事件名都可能被用户仿写，宽泛子串（如 `recastflow`）还会误伤
  *   路径恰含该字样的用户条目，产物文件名是本工具独有的强指纹。
  * - 幂等：对合并结果重跑同一合并输入，输出逐字节相同（旧条目被剔除后追加
  *   相同内容）。
@@ -260,7 +260,7 @@ export function mergeClaudeSettings(existingText: string | null, compiledText: s
     ? { ...(root.hooks as Record<string, unknown>) }
     : {}) as Record<string, unknown[]>
 
-  // 逐事件剔除 caesarflow 旧条目（hook command 含指纹标记），保留用户条目；
+  // 逐事件剔除 recastflow 旧条目（hook command 含指纹标记），保留用户条目；
   // 事件数组形状异常（非数组）时原样保留——合并只动本工具拥有的形状
   const isOwned = (entry: unknown): boolean =>
     typeof entry === 'object' && entry !== null && JSON.stringify(entry).includes(HOOK_COMMAND_MARKER)
@@ -282,12 +282,12 @@ const isSkill = (n: PipelineNode): n is PipelineNode & { type: 'skill' } => n.ty
 
 /**
  * observe 与 deploy 共用的 claude-code「安装段」产物（Plan 6「安装即监控」）：
- * hook 上报脚本 + settings.json 的 caesarflow hooks 段。单一来源的理由：
+ * hook 上报脚本 + settings.json 的 recastflow hooks 段。单一来源的理由：
  * observe 安装的就是 deploy 会装的钩子，两处各写一份产物清单必然漂移
  * （改脚本忘同步另一侧）——compile 与 observe 安装都从本函数取件，
  * 「产物形状 = deploy 安装产物形状」由测试钉死。
  *
- * settings.json 这里产出的是 caesarflow 全量 hooks 段（PreToolUse 不带
+ * settings.json 这里产出的是 recastflow 全量 hooks 段（PreToolUse 不带
  * matcher = 拦截全量工具；PostToolUse 为 v2 新增的 tool_done 通道）；
  * **合并写**（保留用户既有键与 hooks）发生在编排层：deploy 走
  * flow.ts 的 withSettingsMerged，observe 安装同径——compile 保持纯函数，

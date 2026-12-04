@@ -1,6 +1,6 @@
 /**
- * @file @caesarflow/core 公共 barrel：下游包（cli/server/web/adapters）的
- * 唯一导入面——一律 `from '@caesarflow/core'`，不得深路径导入内部模块，
+ * @file @tyrese_guo_peng/recastflow-core 公共 barrel：下游包（cli/server/web/adapters）的
+ * 唯一导入面——一律 `from '@tyrese_guo_peng/recastflow-core'`，不得深路径导入内部模块，
  * 以便内部文件重组时公共 API 保持稳定。各模块一句话职责：
  *
  * - cli.ts     ：目标 CLI id 常量与类型（CLI_IDS / CliId）

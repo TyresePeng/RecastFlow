@@ -1,7 +1,7 @@
 /**
  * @file DSL 中目标 CLI 的常量定义。
  *
- * caesarFlow v1 只对接两家终端 AI CLI，pipeline 的 `targets`（schema.ts）、
+ * RecastFlow v1 只对接两家终端 AI CLI，pipeline 的 `targets`（schema.ts）、
  * 会话事件的 `cli`（session.ts）与 adapter 注册（adapter.ts）都引用这里的
  * 同一份取值集合，保证"支持哪些 CLI"全仓单一来源。
  */

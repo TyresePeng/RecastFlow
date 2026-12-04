@@ -7,9 +7,9 @@
  * loadPipeline 拒绝（CYCLE / EDGE_UNKNOWN_NODE），因为画布保存走
  * graphToYaml → server loadPipeline 的链路，转换层绝不产出能绕过校验的 DSL。
  */
-import { loadPipeline } from '@caesarflow/core'
+import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
 import { describe, expect, it } from 'vitest'
-import type { Pipeline } from '@caesarflow/core'
+import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
 import type { GraphData } from './graph'
 import { graphToPipeline, graphToYaml, renameNodeId, slugifyNewId, yamlToGraph } from './graph'
 

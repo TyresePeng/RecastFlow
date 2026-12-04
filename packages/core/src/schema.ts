@@ -94,7 +94,7 @@ const nodeSchema = z
 /**
  * 边的执行条件。`always` 是无条件顺序依赖；`on-success` / `on-failure`
  * 分别只在上游成功 / 失败时成立。它们最终编译为 CLI prompt 指令，
- * 不代表 caesarflow 服务端会调度或执行节点。
+ * 不代表 recastflow 服务端会调度或执行节点。
  */
 export const EDGE_CONDITIONS = ['always', 'on-success', 'on-failure'] as const
 export type EdgeCondition = (typeof EDGE_CONDITIONS)[number]

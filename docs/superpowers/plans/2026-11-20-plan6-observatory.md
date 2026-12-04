@@ -57,7 +57,7 @@
   全量工具写 tool 事件；task 特殊路径不变。**spike**：在 1.19.0 二进制/d.ts 里探测
   提问类工具名，可行则 gate_wait/gate_pass，不可行则代码注释 + README 记录。
 - **settings.json 合并写**：读现有 settings.json → 保留全部既有键 → 只合并/更新
-  caesarflow hooks 段（幂等，重跑无副作用）；现 deploy 的整体覆盖逻辑必须替换。
+  recastflow hooks 段（幂等，重跑无副作用）；现 deploy 的整体覆盖逻辑必须替换。
 - **skill 本地化**：`skills/<name>/SKILL.md`（frontmatter name/description + markdown
   正文）；compile 解析顺序本地 > 内置；checkTemplates 认本地；deploySkills(root,
   targets) standalone 部署；rollback 清理兼容。
@@ -66,7 +66,7 @@
 
 ## Task 3: observe 命令（cli）
 
-- `caesarflow observe`：建 `.caesarflow/` → 安装双 CLI 钩子（复用 T2 安装函数）→
+- `recastflow observe`：建 `.caesarflow/` → 安装双 CLI 钩子（复用 T2 安装函数）→
   输出「监控已开启」与 web 入口提示；幂等。
 - deploy 的安装路径同样输出提示（安装即监控语义统一）；init 向导提及 observe。
 - 测试：observe 幂等、与 deploy 安装产物一致（同一钩子脚本）。
@@ -105,7 +105,7 @@
   markdown 编辑器）+ 编辑保存 + 删除（内置禁删）+ 「部署到 targets」按钮
   （DeployDrawer 复用或简化版目标多选 → POST 部署）。
 - Sessions 详情页：观察会话头部「固化为流程」按钮 → `captureToPipeline`（经 server
-  或前端直调 core——**决定：前端调 lib 层导入 @caesarflow/core**）→ POST
+  或前端直调 core——**决定：前端调 lib 层导入 @tyrese_guo_peng/recastflow-core**）→ POST
   /api/pipelines → router 跳画布编辑草稿。
 - 测试：视图 CRUD 联动、capture 按钮 → 请求载荷 → 跳转。
 
@@ -114,7 +114,7 @@
 - README：v2 特性（观察台/skills 编辑/固化）、已知限制更新（gate spike 结论、
   元数据粒度声明）、`observe` 用法。
 - 偏差记录章节；全门禁（预计 352 → ~450+）；rebuild + 重启 demo。
-- **用户配合实测**：demo 项目跑 `caesarflow observe` → opencode 里跑 superpowers
+- **用户配合实测**：demo 项目跑 `recastflow observe` → opencode 里跑 superpowers
   驱动任务 → web 验证：工具流实时滚动、subagent 节点点亮、文件面板累积 →
   「固化为流程」→ 画布加 gate → 部署 → 重跑验证编排生效。
 

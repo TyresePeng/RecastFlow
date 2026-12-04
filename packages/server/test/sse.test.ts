@@ -29,7 +29,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'cf-sse-'))
   // 启动前播种 s1：reloadFromDisk 在 buildServer 时恢复
   mkdirSync(SESSIONS_DIR(), { recursive: true })
-  writeFileSync(join(SESSIONS_DIR(), 's1.jsonl'), [SESSION_START(1), NODE_START(2, 'specify')].join('\n'))
+  writeFileSync(join(SESSIONS_DIR(), 's1.jsonl'), [SESSION_START(1), NODE_START(2, 'specify'), ''].join('\n'))
 })
 
 afterEach(async () => {

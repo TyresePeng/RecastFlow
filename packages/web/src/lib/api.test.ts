@@ -5,7 +5,7 @@
  * targets 走请求体（非 query string）。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Target } from '@caesarflow/core'
+import type { Target } from '@tyrese_guo_peng/recastflow-core'
 import {
   ApiError,
   activateProject,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { NodeType } from '@caesarflow/core'
+import type { NodeType } from '@tyrese_guo_peng/recastflow-core'
 import PipelineStudio from '../components/studio/PipelineStudio.vue'
 
 const route = useRoute()

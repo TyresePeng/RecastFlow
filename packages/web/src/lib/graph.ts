@@ -14,7 +14,7 @@
  *   的持久化坐标（localStorage），缺省按网格布局（每行 4 个，间距
  *   220×140，从 (80, 80) 起）。
  */
-import type { EdgeCondition, NodeType, Pipeline, PipelineEdge, PipelineNode, Target } from '@caesarflow/core'
+import type { EdgeCondition, NodeType, Pipeline, PipelineEdge, PipelineNode, Target } from '@tyrese_guo_peng/recastflow-core'
 import { stringify as yamlStringify } from 'yaml'
 
 /** DSL 的 apiVersion 字面量（schema z.literal 的运行期对应物）。 */

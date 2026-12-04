@@ -16,7 +16,7 @@
  * - 卡片点击 → 编排器路由 /pipelines/:name；卡片内操作 @click.stop 不冒泡。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { ID_PATTERN } from '@caesarflow/core'
+import { ID_PATTERN } from '@tyrese_guo_peng/recastflow-core'
 import { useRoute, useRouter } from 'vue-router'
 import { parse, stringify } from 'yaml'
 import {
@@ -59,7 +59,7 @@ async function refresh(): Promise<void> {
     }
     loadError.value = e instanceof ApiError
       ? e.status === 0
-        ? '网络错误：无法连接 caesarflow server'
+        ? '网络错误：无法连接 recastflow server'
         : `加载 pipelines 失败 (${e.status})：${e.message}`
       : e instanceof Error
         ? e.message

@@ -30,15 +30,15 @@
  * pipeline/cli——session.pipeline 为空时，等 SSE 首帧的 nodeStates 就绪，
  * 用「节点名 ⊆ 某 pipeline 的节点集」做唯一命中反推（0/多候选时交由
  * 观察流画布兜底）；命中后画布照常渲染并显示推断提示。归属归因本体是
- * v2 的 caesarflow hook 命令（见插件源码注释）。
+ * v2 的 recastflow hook 命令（见插件源码注释）。
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { VueFlow } from '@vue-flow/core'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
-import type { CliId, NodeState, SessionEvent } from '@caesarflow/core'
-import { CLI_IDS, captureToPipeline, ID_PATTERN, loadPipeline } from '@caesarflow/core'
+import type { CliId, NodeState, SessionEvent } from '@tyrese_guo_peng/recastflow-core'
+import { CLI_IDS, captureToPipeline, ID_PATTERN, loadPipeline } from '@tyrese_guo_peng/recastflow-core'
 import type { NodeMouseEvent } from '@vue-flow/core'
 import { ApiError, createPipeline, getPipeline, listPipelines, type SessionSummary } from '../lib/api'
 import { listStatus } from '../lib/status'
@@ -130,7 +130,7 @@ let graphAttempted = false
 function describeError(e: unknown, action: string): string {
   if (e instanceof ApiError) {
     return e.status === 0
-      ? '网络错误：无法连接 caesarflow server'
+      ? '网络错误：无法连接 recastflow server'
       : `${action} (${e.status})：${e.message}`
   }
   return e instanceof Error ? e.message : '未知错误'
@@ -353,7 +353,7 @@ async function loadGraph(pipelineName: string, id: string): Promise<void> {
 
 /**
  * 节点名反推 pipeline：hook 事件只写 {ts,event,node}（归属归因是 v2 的
- * caesarflow hook 命令），pipeline 为空时扫描全部合法 pipeline，找出
+ * recastflow hook 命令），pipeline 为空时扫描全部合法 pipeline，找出
  * 节点 id 覆盖所有已观察节点名的候选——**唯一命中才采用**（0 个或多个
  * 候选都交由观察流画布兜底）。pipeline 列表按选中会话拉取并缓存。
  */

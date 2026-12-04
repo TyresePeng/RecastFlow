@@ -1,8 +1,8 @@
-# caesarFlow DSL 示例（apiVersion: caesarflow/v1，结构定义见设计文档 §3）
+# RecastFlow DSL 示例（apiVersion: caesarflow/v1，结构定义见设计文档 §3）
 # 本文件是 DSL 的"活文档"：一条 spec-kit 式的特性开发流水线，
 # 演示 agent 节点串联 + 人工 gate 卡点的典型用法。
 # 随时可用 `node packages/cli/dist/index.js validate pipelines/example.cf.yaml`
-# （或全局安装/软链后的 `caesarflow validate pipelines/example.cf.yaml`）验证其合法性。
+# （或全局安装/软链后的 `recastflow validate pipelines/example.cf.yaml`）验证其合法性。
 apiVersion: caesarflow/v1
 name: feature-dev            # pipeline 名，全局唯一；编译时生成 /pipeline-feature-dev 入口命令
 description: 标准特性开发流程（spec-kit 式阶段门禁）
@@ -18,7 +18,7 @@ nodes:
   - id: plan
     type: agent
     template: planner
-  # human-review：指示宿主 CLI 等待人工确认。caesarFlow 不在服务端强制阻塞；
+  # human-review：指示宿主 CLI 等待人工确认。RecastFlow 不在服务端强制阻塞；
   # OpenCode 适配器不采集 gate_wait / gate_pass。auto 给宿主直接放行的指令。
   - id: human-review
     type: gate

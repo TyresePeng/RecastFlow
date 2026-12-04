@@ -11,8 +11,8 @@
  * 容错纪律：单文件 raw 拉取失败不阻断整体（description 用技能名兜底）；
  * 仓库级错误（404/限流/网络）归一为带 HTTP 语义的 GitHubImportError。
  */
-import { parseSkillMarkdown } from '@caesarflow/adapters'
-import type { GitHubSource } from '@caesarflow/adapters'
+import { parseSkillMarkdown } from '@tyrese_guo_peng/recastflow-adapters'
+import type { GitHubSource } from '@tyrese_guo_peng/recastflow-adapters'
 
 export type GitHubImportErrorShape = { status: number; message: string }
 export class GitHubImportError extends Error {

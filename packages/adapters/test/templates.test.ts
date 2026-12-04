@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { validateGraph } from '@caesarflow/core'
+import { validateGraph } from '@tyrese_guo_peng/recastflow-core'
 import { BUILTIN_AGENT_TEMPLATES, BUILTIN_PIPELINES, checkTemplates, resolveAgentTemplate } from '../src/templates.js'
 
 let root: string

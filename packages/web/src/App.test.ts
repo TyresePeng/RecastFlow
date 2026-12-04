@@ -77,7 +77,7 @@ afterEach(() => {
 describe('App shell', () => {
   it('renders the sidebar nav with logo and route links', async () => {
     const { wrapper } = await mountApp(MULTI)
-    expect(wrapper.find('[data-testid="nav-logo"]').text()).toBe('caesarFlow')
+    expect(wrapper.find('[data-testid="nav-logo"]').text()).toBe('RecastFlow')
     const links = wrapper.findAll('.nav-item')
     // 导航文案中文化：概览 / 流水线 / 运行会话 / 技能库（text 含装饰图标，取标签 span）
     expect(links.map(a => a.find('.nav-label').text())).toEqual(['概览', '流水线', '运行会话', '技能库'])

@@ -26,8 +26,8 @@
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { CompiledFile, FileDiff, Pipeline, Target, ValidationIssue } from '@caesarflow/core'
-import { deployFiles, diffCompiled, loadPipeline, TARGETS } from '@caesarflow/core'
+import type { CompiledFile, FileDiff, Pipeline, Target, ValidationIssue } from '@tyrese_guo_peng/recastflow-core'
+import { deployFiles, diffCompiled, loadPipeline, TARGETS } from '@tyrese_guo_peng/recastflow-core'
 import { CLAUDE_SETTINGS_PATH, mergeClaudeSettings, observerArtifacts as claudeObserverArtifacts } from './claude-code.js'
 import { observerArtifacts as opencodeObserverArtifacts } from './opencode.js'
 import { ADAPTERS } from './registry.js'
@@ -71,10 +71,10 @@ export type PlanDeployResult =
   | { status: 'missing-templates'; issues: TemplateIssue[] }
 
 /**
- * settings.json 合并写（Plan 6）：compile 产出的 settings.json 只是"caesarflow
+ * settings.json 合并写（Plan 6）：compile 产出的 settings.json 只是"recastflow
  * hooks 段"，直接写会整体覆盖用户的 `.claude/settings.json`。本层在 diff 之前
  * 统一应用 {@link mergeClaudeSettings}（读磁盘现状 → 保留用户键与 hooks →
- * 替换 caesarflow 条目）——放在编排层而非 compile 的原因：compile 是纯函数
+ * 替换 recastflow 条目）——放在编排层而非 compile 的原因：compile 是纯函数
  * （无 IO），而合并必须读磁盘；且 diff 预览与实写必须看到同一份合并结果，
  * 一次应用（plan 阶段）即可同时满足两者（plan.write 携带合并后的内容）。
  */
@@ -170,7 +170,7 @@ export function planDeploy(
   const issues = checkTemplates(projectRoot, pipeline)
   if (issues.length > 0) return { status: 'missing-templates', issues }
   // 用户级部署：deployRoot 给定 → 产物路径改写到用户目录并剔除托管文件；
-  // diff/写盘都以 deployRoot 为根（备份随 deployFiles 落 deployRoot/.caesarflow）
+  // diff/写盘都以 deployRoot 为根（备份随 deployFiles 落 deployRoot/.recastflow）
   const deployRoot = opts.deployRoot ?? projectRoot
   const plans: DeployPlan[] = []
   for (const t of selected) {

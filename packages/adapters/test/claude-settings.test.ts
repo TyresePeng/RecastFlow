@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadPipeline } from '@caesarflow/core'
-import type { Pipeline } from '@caesarflow/core'
+import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
+import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
 import { CLAUDE_SETTINGS_PATH, claudeCodeAdapter, mergeClaudeSettings } from '../src/claude-code.js'
 import { executePlans, planDeploy } from '../src/flow.js'
 
@@ -27,7 +27,7 @@ const compiledSettings = (): string => {
   }
 }
 
-/** 用户既有 settings.json：一个非 hook 键 + 用户自己的 hook + 一条旧版 caesarflow hook。 */
+/** 用户既有 settings.json：一个非 hook 键 + 用户自己的 hook + 一条旧版 recastflow hook。 */
 const userSettings = JSON.stringify({
   model: 'opus',
   permissions: { allow: ['Bash'] },
@@ -54,7 +54,7 @@ describe('mergeClaudeSettings', () => {
     expect(merged.permissions).toEqual({ allow: ['Bash'] })
     // 用户自己的 Stop hook 原样保留
     expect(merged.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: 'bash /home/user/stop-hook.sh' }] }])
-    // PreToolUse：用户的 Bash 条目保留 + caesarflow 新条目；旧 caesarflow 条目被替换
+    // PreToolUse：用户的 Bash 条目保留 + recastflow 新条目；旧 recastflow 条目被替换
     const pre = merged.hooks.PreToolUse
     expect(pre).toHaveLength(2)
     expect(pre[0]).toEqual({ matcher: 'Bash', hooks: [{ type: 'command', command: 'bash /home/user/my-own-hook.sh' }] })
@@ -76,12 +76,12 @@ describe('mergeClaudeSettings', () => {
     expect(typeof merged.hooks).toBe('object')
     expect(merged.hooks).toBeDefined()
   })
-  it('user entry whose command path merely contains "caesarflow" (no report script fingerprint) is preserved', () => {
-    // 用户 hook 路径恰含 'caesarflow' 字样：宽泛子串指纹会误删，强指纹
+  it('user entry whose command path merely contains "recastflow" (no report script fingerprint) is preserved', () => {
+    // 用户 hook 路径恰含 'recastflow' 字样：宽泛子串指纹会误删，强指纹
     // （部署产物脚本名 caesarflow-report.mjs）不命中 → 条目原样保留
     const user = JSON.stringify({
       hooks: {
-        PreToolUse: [{ hooks: [{ type: 'command', command: 'node /home/user/caesarflow-lab/my-own-hook.mjs' }] }],
+        PreToolUse: [{ hooks: [{ type: 'command', command: 'node /home/user/recastflow-lab/my-own-hook.mjs' }] }],
       },
     }, null, 2)
     const merged = JSON.parse(mergeClaudeSettings(user, compiledSettings())) as {

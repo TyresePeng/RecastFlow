@@ -19,7 +19,7 @@
  * 所有导出表在模块初始化时被深冻结（含 pipeline 的 nodes/edges 数组与
  * 节点对象）；消费方如需修改，必须先自行拷贝（{ ...pipeline }、[...nodes]）。
  */
-import type { Pipeline, Target } from '@caesarflow/core'
+import type { Pipeline, Target } from '@tyrese_guo_peng/recastflow-core'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertSafeSegment } from './shared.js'

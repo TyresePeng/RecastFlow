@@ -116,7 +116,7 @@ export function renderBootstrapContext(resolved: ResolvedBootstrapSkill[]): stri
 /** opencode AGENTS.md 托管段：标记恒在场（off/空清单为一行占位），upsert
  * 幂等且让用户知道段落的来历。 */
 export function renderOpencodeAgentsBlock(resolved: ResolvedBootstrapSkill[]): string {
-  const lines: string[] = [BOOTSTRAP_AGENTS_START, '## caesarflow deployed skills']
+  const lines: string[] = [BOOTSTRAP_AGENTS_START, '## recastflow deployed skills']
   if (resolved.length === 0) {
     lines.push('', 'Skill auto-bootstrap is disabled or no skills are deployed yet.')
   } else {

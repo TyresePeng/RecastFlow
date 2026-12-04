@@ -7,5 +7,5 @@ if (env.npm_config_global === 'true' && env.CAESARFLOW_AUTO_BIND !== '0' &&
     (process.stdin.isTTY || process.stdout.isTTY)) {
   const entry = new URL('../dist/postinstall.js', import.meta.url)
   if (existsSync(entry)) await import(entry.href)
-  else console.error('caesarflow: build the workspace first, then run caesarflow bind --global')
+  else console.error('recastflow: build the workspace first, then run recastflow bind --global')
 }

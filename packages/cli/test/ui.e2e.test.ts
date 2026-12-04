@@ -6,8 +6,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const cli = resolve(here, '../src/index.ts')
-const tsxBin = resolve(here, '../node_modules/.bin/tsx')
+const cli = resolve(here, '../dist/index.js')
 
 // ui 是常驻进程：不能像 deploy e2e 那样 execFileSync 等退出——spawn 拿到
 // 子进程句柄，读流抓 URL 行、发信号、竞速等退出码
@@ -16,7 +15,7 @@ function spawnUi(args: string[], cwd: string): {
   stdout: () => string
   stderr: () => string
 } {
-  const child = spawn(tsxBin, [cli, ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, [cli, ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
   let out = ''
   let err = ''
   child.stdout?.setEncoding('utf8')
@@ -44,6 +43,7 @@ async function waitForMatch(text: () => string, pattern: RegExp, timeoutMs: numb
 // 退出码竞速：信号后 timeoutMs 内必须退出，否则测试直接失败（僵尸服务比
 // 慢服务更严重——挂着的 chokidar/心跳句柄说明优雅关闭没闭环）
 async function waitForExit(child: ReturnType<typeof spawn>, timeoutMs: number): Promise<number | null> {
+  if (child.exitCode !== null || child.signalCode !== null) return child.exitCode
   let timer: NodeJS.Timeout | undefined
   const code = await Promise.race([
     new Promise<number | null>((resolve) => {
@@ -56,9 +56,9 @@ async function waitForExit(child: ReturnType<typeof spawn>, timeoutMs: number): 
   return code
 }
 
-describe('caesarflow ui (e2e)', () => {
-  it('starts server, serves API on the printed port, exits 0 on SIGTERM', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'caesarflow-ui-'))
+describe('recastflow ui (e2e)', () => {
+  it('starts server, serves API on the printed port and terminates on SIGTERM', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'recastflow-ui-'))
     const { child, stdout } = spawnUi(['ui', '--port', '0', '--no-open'], root)
     try {
       // tmp 项目无 pipelines 目录 → /api/pipelines 应得空数组（200）
@@ -68,16 +68,20 @@ describe('caesarflow ui (e2e)', () => {
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual([])
       child.kill('SIGTERM')
-      expect(await waitForExit(child, 5_000)).toBe(0)
+      const code = await waitForExit(child, 5_000)
+      // Windows SIGTERM is forced termination; graceful shutdown is covered by server.close tests.
+      if (process.platform === 'win32') expect(child.signalCode).toBe('SIGTERM')
+      else expect(code).toBe(0)
     } finally {
       child.kill('SIGKILL')
+      await waitForExit(child, 5_000)
       rmSync(root, { recursive: true, force: true })
     }
   })
 
   // 端口占用：第二个实例必须一行 error 退出 1（EADDRINUSE），不吐堆栈
   it('exits 1 with a concise error when the port is already in use', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'caesarflow-ui-'))
+    const root = mkdtempSync(join(tmpdir(), 'recastflow-ui-'))
     const { createServer } = await import('node:http')
     const blocker = createServer()
     await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve))

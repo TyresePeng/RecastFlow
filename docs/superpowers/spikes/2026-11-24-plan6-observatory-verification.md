@@ -13,10 +13,10 @@
 
 ## 实测环境
 
-- 项目：`caesarflow-demo`（演示项目）
+- 项目：`recastflow-demo`（演示项目）
 - 产物：Plan 6 构建（完成 T8 后）
-- ui 服务：`caesarflow ui --port 4317`，激活项目 caesarflow-demo
-- 观察安装：`caesarflow observe` → claude-code 2 文件（hooks 脚本 +
+- ui 服务：`recastflow ui --port 4317`，激活项目 recastflow-demo
+- 观察安装：`recastflow observe` → claude-code 2 文件（hooks 脚本 +
   settings.json 合并写）、opencode 插件 v2 覆盖 v1（重跑幂等验证过）
 
 ## 被观测的流程（superpowers 风格）

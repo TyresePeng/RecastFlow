@@ -1,4 +1,4 @@
-import { CLI_IDS, ID_PATTERN, type NodeType, type Target } from '@caesarflow/core'
+import { CLI_IDS, ID_PATTERN, type NodeType, type Target } from '@tyrese_guo_peng/recastflow-core'
 import { parse as parseYaml, parseDocument } from 'yaml'
 import { ApiError } from '../../lib/api'
 import { slugifyNewId, type GraphData, type GraphNode } from '../../lib/graph'
@@ -10,7 +10,7 @@ export type SaveConflict = { localYaml: string; remoteYaml: string; remoteRevisi
 export function describeError(error: unknown, action: string): string {
   if (error instanceof ApiError) {
     return error.status === 0
-      ? '网络错误：无法连接 caesarflow server'
+      ? '网络错误：无法连接 recastflow server'
       : `${action} (${error.status})：${error.message}`
   }
   return error instanceof Error ? error.message : '未知错误'

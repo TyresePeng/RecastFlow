@@ -1,12 +1,14 @@
 {
-  "name": "@caesarflow/core",
+  "name": "@tyrese_guo_peng/recastflow-core",
   "version": "0.1.0",
   "license": "MIT",
+  "engines": { "node": ">=22.16.0" },
+  "files": ["dist", "LICENSE", "THIRD_PARTY_NOTICES.md"],
   "type": "module",
   "main": "dist/index.js",
   "browser": "dist/browser.js",
   "types": "dist/index.d.ts",
-  "scripts": { "build": "tsc", "test": "vitest run" },
-  "dependencies": { "zod": "^3.23.0", "yaml": "^2.5.0" },
+  "scripts": { "build": "tsc", "test": "vitest run", "prepack": "node ../../scripts/stage-npm-pack.mjs" },
+  "dependencies": { "zod": "^4.6.7", "yaml": "^2.9.1" },
   "devDependencies": { "vitest": "^2.1.0" }
 }

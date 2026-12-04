@@ -6,7 +6,7 @@
  * 与网络层，组件行为由 Sessions.test.ts 覆盖。
  */
 import { describe, expect, it } from 'vitest'
-import type { SessionEvent } from '@caesarflow/core'
+import type { SessionEvent } from '@tyrese_guo_peng/recastflow-core'
 import { collectTouchedFiles, currentActivity, observeToGraph, toolEventKind } from './observe'
 
 /** 典型观察会话：tool 事件噪音 + 两个 subagent 节点首现。 */

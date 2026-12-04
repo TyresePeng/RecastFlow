@@ -1,6 +1,6 @@
-# caesarFlow 设计文档（v1）
+# RecastFlow 设计文档（v1）
 
-日期：2026-11-16（2026-11-18 修订：改名 caesarFlow、移除 codex、移除 MCP、增补运行进度可视化）
+日期：2026-11-16（2026-11-18 修订：改名 RecastFlow、移除 codex、移除 MCP、增补运行进度可视化）
 状态：已定稿，进入实施
 
 ## 1. 目标
@@ -18,7 +18,7 @@
 | 运行进度方案 | hooks 事件流为主（自家格式、实时、节点级），会话转录解析为兜底（零侵入但格式漂移风险） |
 | Java MCP 集成 | 已移除（2026-11-18 用户决定，不在 v1 也不在 v1.5 路线图） |
 | 前端栈 | Vue 3 + Vue Flow（画布），pnpm monorepo |
-| 项目名 | **caesarFlow**（bin：`caesarflow`，DSL：`caesarflow/v1`） |
+| 项目名 | **RecastFlow**（bin：`recastflow`，DSL：`caesarflow/v1`） |
 
 ### 定位类比
 
@@ -26,11 +26,11 @@
 
 ## 2. 架构
 
-pnpm monorepo，目录名 `caesarflow/`：
+pnpm monorepo，目录名 `recastflow/`：
 
 ```
-caesarflow/
-├── packages/cli        # commander 薄入口：caesarflow ui | init | deploy | validate | rollback
+recastflow/
+├── packages/cli        # commander 薄入口：recastflow ui | init | deploy | validate | rollback
 ├── packages/core       # DSL schema(zod) + 校验 + 编译调度 + deploy/rollback + session 状态模型
 ├── packages/adapters   # claude-code / opencode 两个适配器
 │                        统一契约：detect() / compile(dsl) / diff() / deploy() / observe(session)
@@ -38,7 +38,7 @@ caesarflow/
 └── packages/web        # Vue 3 + Vue Flow 编辑器 + 运行进度视图
 ```
 
-TUI 不单独建包：`caesarflow init` 在 cli 包内用 `@clack/prompts` 实现问答向导，产出的 DSL 文件与 Web 模式完全一致。
+TUI 不单独建包：`recastflow init` 在 cli 包内用 `@clack/prompts` 实现问答向导，产出的 DSL 文件与 Web 模式完全一致。
 
 ### 数据流
 
@@ -121,7 +121,7 @@ edges:                       # [from, to]
 
 ## 5. 运行进度可视化（v1 核心特性）
 
-**定位：只观察、不执行。** caesarFlow 不是执行器，进度数据完全来自被动捕获。
+**定位：只观察、不执行。** RecastFlow 不是执行器，进度数据完全来自被动捕获。
 
 ### 5.1 事件通道（主通道：hooks 事件流）
 
@@ -177,7 +177,7 @@ v2 再做：模板市场（社区分发）、运行时引擎、codex 适配、�
 
 ## 7. TUI 范围
 
-仅 `caesarflow init` 问答向导：选 targets → 选内置模板 → 生成 `pipelines/*.cf.yaml` → 询问是否立即 deploy。不做画布类交互。
+仅 `recastflow init` 问答向导：选 targets → 选内置模板 → 生成 `pipelines/*.cf.yaml` → 询问是否立即 deploy。不做画布类交互。
 
 ## 8. 测试策略
 

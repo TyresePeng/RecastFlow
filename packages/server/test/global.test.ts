@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { Server as HttpServer } from 'node:http'
@@ -50,7 +52,7 @@ afterEach(async () => {
   for (const pid of spawnedPids) {
     if (!alive(pid)) continue
     process.kill(pid, 'SIGTERM')
-    await poll(() => !existsSync(globalServicePaths(dataRoot).runtime)).catch(() => {})
+    await poll(() => !alive(pid)).catch(() => {})
     if (alive(pid)) process.kill(pid, 'SIGKILL')
   }
   rmSync(dataRoot, { recursive: true, force: true })
@@ -108,13 +110,20 @@ describe('global service lifecycle', () => {
 
   it('exits without touching a lock or runtime owned by another live process', async () => {
     const paths = globalServicePaths(dataRoot)
-    const lock = { pid: 1, startedAt: 'other-live-process' }
-    const runtime = { pid: 1, port: 65534, version: 'other', startedAt: 'other-live-process' }
-    writeFileSync(paths.lock, JSON.stringify(lock))
-    writeFileSync(paths.runtime, JSON.stringify(runtime))
-    expect(await startGlobalService({ dataRoot, port: 0 })).toBeNull()
-    expect(JSON.parse(readFileSync(paths.lock, 'utf8'))).toEqual(lock)
-    expect(JSON.parse(readFileSync(paths.runtime, 'utf8'))).toEqual(runtime)
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    const closed = once(child, 'close')
+    try {
+      const lock = { pid: child.pid, startedAt: 'other-live-process' }
+      const runtime = { ...lock, port: 65534, version: 'other' }
+      writeFileSync(paths.lock, JSON.stringify(lock))
+      writeFileSync(paths.runtime, JSON.stringify(runtime))
+      expect(await startGlobalService({ dataRoot, port: 0 })).toBeNull()
+      expect(JSON.parse(readFileSync(paths.lock, 'utf8'))).toEqual(lock)
+      expect(JSON.parse(readFileSync(paths.runtime, 'utf8'))).toEqual(runtime)
+    } finally {
+      child.kill()
+      await closed
+    }
   })
 
   it('falls back to an ephemeral port on EADDRINUSE and leaves the occupying process running', async () => {
@@ -158,7 +167,16 @@ describe('global service lifecycle', () => {
     expect(again).toEqual(runtime)
 
     process.kill(runtime.pid, 'SIGTERM')
-    await poll(() => !existsSync(globalServicePaths(dataRoot).runtime) && !existsSync(globalServicePaths(dataRoot).lock))
+    await poll(() => !alive(runtime.pid))
     spawnedPids.delete(runtime.pid)
+    const paths = globalServicePaths(dataRoot)
+    if (process.platform !== 'win32') {
+      expect(existsSync(paths.runtime)).toBe(false)
+      expect(existsSync(paths.lock)).toBe(false)
+    }
+    // Windows cannot deliver a graceful SIGTERM; restarting must reclaim stale files.
+    const restarted = await ensureGlobalService({ dataRoot, entry })
+    spawnedPids.add(restarted.pid)
+    expect(restarted.startedAt).not.toBe(runtime.startedAt)
   })
 })

@@ -1,5 +1,5 @@
 /**
- * @file @caesarflow/server 的 fastify 骨架与 /api/pipelines REST。
+ * @file @tyrese_guo_peng/recastflow-server 的 fastify 骨架与 /api/pipelines REST。
  *
  * 本地服务姿态：进程只应 listen 在 127.0.0.1（见 src/index.ts 入口）——
  * REST 无鉴权且能写 pipelines、deploy 会真实写盘（需显式 confirm:true），
@@ -7,8 +7,8 @@
  * setErrorHandler 收敛为 { error } 响应体。
  *
  * 职责分层：本文件只做"HTTP 形状"（参数守卫、状态码分派、DTO 裁剪）——
- * DSL 校验在 @caesarflow/core（loadPipeline），编译调度/模板闸门/diff/写盘
- * 在 @caesarflow/adapters（flow.ts 的 planDeploy/executePlans），与 cli deploy
+ * DSL 校验在 @tyrese_guo_peng/recastflow-core（loadPipeline），编译调度/模板闸门/diff/写盘
+ * 在 @tyrese_guo_peng/recastflow-adapters（flow.ts 的 planDeploy/executePlans），与 cli deploy
  * 共用同一编排链路，保证两条入口行为一致。模板存在性校验（checkTemplates）
  * 由 planDeploy 内部执行，故 validate 端点（DSL-only）不含模板检查——那是
  * diff/deploy 闸门的职责（spec §2）。
@@ -23,15 +23,15 @@ import chokidar, { type FSWatcher } from 'chokidar'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, basename, resolve } from 'node:path'
-import { ID_PATTERN, loadPipeline } from '@caesarflow/core'
-import type { CliId, CompiledFile, FileDiff, NodeState, Pipeline, SessionRun, Target, ValidationIssue } from '@caesarflow/core'
+import { ID_PATTERN, loadPipeline } from '@tyrese_guo_peng/recastflow-core'
+import type { CliId, CompiledFile, FileDiff, NodeState, Pipeline, SessionRun, Target, ValidationIssue } from '@tyrese_guo_peng/recastflow-core'
 import {
   ADAPTERS,
   BUILTIN_AGENT_TEMPLATES, BUILTIN_PIPELINES, BUILTIN_SKILLS,
   executePlans, hasProjectMarker, listLocalSkills, LOCAL_SKILLS_DIR, parseSkillMarkdown, planDeploy, planSkillsDeploy,
   scanProjectRoots,
-} from '@caesarflow/adapters'
-import type { DeployPlan } from '@caesarflow/adapters'
+} from '@tyrese_guo_peng/recastflow-adapters'
+import type { DeployPlan } from '@tyrese_guo_peng/recastflow-adapters'
 import { stringify } from 'yaml'
 import { SessionStore } from './sessions.js'
 import { buildCentralServer } from './central-server.js'
@@ -39,6 +39,8 @@ import { SERVER_VERSION } from './version.js'
 import { validateSkillDeploySelection } from './skill-deploy-selection.js'
 import { deploymentFingerprint } from './deployment-preview.js'
 import { streamSession } from './session-stream.js'
+
+export { findWebDist } from './web-dist.js'
 
 /**
  * 测试与诊断接缝：buildServer 把 SessionStore 挂为实例装饰（SSE 集成测试
@@ -310,7 +312,6 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const dir = join(root, '.caesarflow', 'sessions')
     mkdirSync(dir, { recursive: true })
     const watcher = chokidar.watch(dir, {
-      ignoreInitial: true,
       awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 50 },
     })
     watcher.on('add', (path) => sessionsStore.ingestFile(path))

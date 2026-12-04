@@ -115,14 +115,14 @@ describe('renderOpencodeAgentsBlock', () => {
   })
   it('non-empty list mirrors the context wording inside the managed block', () => {
     const text = renderOpencodeAgentsBlock([{ name: 'sample-update', description: 'd', intensity: 'strict' }])
-    expect(text).toContain('## caesarflow deployed skills')
+    expect(text).toContain('## recastflow deployed skills')
     expect(text).toContain('- sample-update: d')
     expect(text.indexOf(BOOTSTRAP_AGENTS_START)).toBeLessThan(text.indexOf(BOOTSTRAP_AGENTS_END))
   })
 })
 
 describe('upsertManagedBlock / stripManagedBlock', () => {
-  const block = `${BOOTSTRAP_AGENTS_START}\n## caesarflow deployed skills\n${BOOTSTRAP_AGENTS_END}`
+  const block = `${BOOTSTRAP_AGENTS_START}\n## recastflow deployed skills\n${BOOTSTRAP_AGENTS_END}`
   it('no block → appended at the end', () => {
     const next = upsertManagedBlock('user intro\n', block)
     expect(next.startsWith('user intro')).toBe(true)
@@ -136,7 +136,7 @@ describe('upsertManagedBlock / stripManagedBlock', () => {
     expect(next).toContain('head')
     expect(next).toContain('tail section')
     expect(next).toContain('replaced')
-    expect(next).not.toContain('## caesarflow deployed skills')
+    expect(next).not.toContain('## recastflow deployed skills')
   })
   it('foreign managed blocks (e.g. CodeGraph) are untouched', () => {
     const existing = '<!-- CODEGRAPH_START -->\ncodegraph rules\n<!-- CODEGRAPH_END -->\n'

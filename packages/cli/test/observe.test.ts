@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ObserverInstallResult } from '@caesarflow/adapters'
+import type { ObserverInstallResult } from '@tyrese_guo_peng/recastflow-adapters'
 import { formatObserveOutcome, parseObserveTargets, runObserve } from '../src/observe.js'
 
 let root: string
@@ -91,7 +91,7 @@ describe('formatObserveOutcome', () => {
     expect(text).toContain('claude-code')
     expect(text).toContain('opencode')
     expect(text).toContain('Monitoring enabled')
-    expect(text).toContain('caesarflow ui')
+    expect(text).toContain('recastflow ui')
   })
   it('marks targets with nothing written as unchanged (idempotent rerun)', () => {
     const lines = formatObserveOutcome({

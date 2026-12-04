@@ -10,7 +10,7 @@
  * - 未命中任何规则的技能不写条目（留在「未分类」桶，等 UI 手动修）；
  * - 规则按序匹配，先命中先用——规则表在下方 RULES，按需增删后重跑。
  *
- * 用法：node scripts/seed-skill-categories.mjs [dataRoot]（缺省 ~/.caesarflow）
+ * 用法：node scripts/seed-skill-categories.mjs [dataRoot]（缺省 ~/.recastflow）
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'

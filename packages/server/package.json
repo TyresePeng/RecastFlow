@@ -1,7 +1,9 @@
 {
-  "name": "@caesarflow/server",
+  "name": "@tyrese_guo_peng/recastflow-server",
   "version": "0.1.0",
   "license": "MIT",
+  "engines": { "node": ">=22.16.0" },
+  "files": ["dist", "LICENSE", "THIRD_PARTY_NOTICES.md"],
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -12,12 +14,13 @@
   },
   "scripts": {
     "build": "tsc",
+    "prepack": "node ../../scripts/stage-npm-pack.mjs",
     "test": "vitest run"
   },
   "dependencies": {
-    "@caesarflow/adapters": "workspace:*",
-    "@caesarflow/core": "workspace:*",
-    "@fastify/static": "^8.3.0",
+    "@tyrese_guo_peng/recastflow-adapters": "workspace:*",
+    "@tyrese_guo_peng/recastflow-core": "workspace:*",
+    "@fastify/static": "^11.0.0",
     "chokidar": "^4.0.3",
     "fastify": "^5.12.8",
     "yaml": "^2.9.1"

@@ -7,12 +7,13 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import type { FastifyInstance } from 'fastify'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildServer } from './server.js'
 import { writeJsonAtomic } from './storage.js'
 import { SERVER_VERSION } from './version.js'
+import { findWebDist } from './web-dist.js'
 
 export type RuntimeInfo = {
   pid: number
@@ -196,8 +197,7 @@ export async function startGlobalService(options: GlobalServiceOptions = {}): Pr
   const identity = { pid: process.pid, startedAt: ownedLock.startedAt }
   let server: FastifyInstance | undefined
   try {
-    const webIndex = fileURLToPath(new URL('../../web/dist/index.html', import.meta.url))
-    const webDist = existsSync(webIndex) ? fileURLToPath(new URL('../../web/dist', import.meta.url)) : undefined
+    const webDist = findWebDist()
     const serverOptions = { dataRoot: paths.dataRoot, ...(webDist !== undefined ? { webDist } : {}) }
     server = buildServer(serverOptions)
     let port: number
@@ -278,7 +278,9 @@ export async function ensureGlobalService(options: EnsureGlobalServiceOptions = 
   mkdirSync(paths.dataRoot, { recursive: true })
   const entry = options.entry ?? fileURLToPath(new URL('../dist/global.js', import.meta.url))
   const child = spawn(process.execPath, [entry], {
+    cwd: tmpdir(),
     detached: true,
+    windowsHide: true,
     stdio: 'ignore',
     env: {
       ...process.env,
