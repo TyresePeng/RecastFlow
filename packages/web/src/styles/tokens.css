@@ -1,0 +1,228 @@
+/**
+ * 设计 token（Plan 5 Task 2）：全部视觉常量收敛为 `--cf-*` CSS 变量，
+ * 组件 scoped 样式只引用 token、不写裸值——深色主题靠在
+ * `@media (prefers-color-scheme: dark)` 里覆写变量值实现（组件样式零
+ * 改动自动跟随系统），后续调主题也只动这一个文件。
+ *
+ * 配色沿用 v1 各屏既有取值（迁移保持视觉等价），按语义命名而非色值命名：
+ * - status（success/running/blocked/failed）对应节点五态与事件徽章；
+ * - danger 是"破坏性/错误 UI"语义（错误条、删除确认），v1.1 取值与
+ *   failed 相同——分名不分支，未来主题化时才各自演化；
+ * - *-fill 与原色分立（accent/success/blocked/failed 四对）：前者专用于
+ *   "实色填充 + 白字"的徽章场景——深色主题下状态原色会提亮以保证暗底
+ *   上的文字对比度，但填充底色不能跟着提亮，否则白字失去对比度。
+ * 间距刻度只到 4 档（4/8/12/16）：既有版式里数值恰好落在刻度上的间距
+ * 逐步换成 token，刻度外的奇数值（6/10/24px 等）保持字面量，不为迁就
+ * token 而改版式。
+ */
+:root {
+  /* —— 表面 —— */
+  --cf-bg: #edf2f7;
+  --cf-surface: #ffffff;
+  --cf-surface-muted: #f4f7fb;
+  --cf-shell: #f5f8fc;
+  --cf-hero-tint: #e0f2fc;
+
+  /* —— 边框 —— */
+  --cf-border: #e0e0e6;
+  --cf-border-soft: #e4e7ec;
+  --cf-border-strong: #d0d5dd;
+  --cf-border-hover: #9aa0b5;
+  /* 画布节点默认描边（比通用边框更重的灰，独立于 UI 面板边框体系） */
+  --cf-node-border: #b2b2b2;
+
+  /* —— 文字 —— */
+  --cf-text: #1f2937;
+  --cf-text-secondary: #475467;
+  --cf-text-tertiary: #667085;
+  /* 实色填充上的文字（徽章/旗标）：填充一律走 *-fill token——填充色
+     恒饱和（深色主题不随状态色提亮），白字对比度双主题都 ≥4.5:1；
+     状态原色 token 深色下会提亮，只能作文字/描边，不能当填充底色 */
+  --cf-text-on-fill: #ffffff;
+
+  /* —— 主色 —— */
+  --cf-accent: #075985;
+  --cf-accent-fill: #075985;
+  --cf-accent-bg: #e0f2fe;
+
+  /* —— 状态色（节点五态 + 事件徽章，spec §5.5） —— */
+  --cf-success: #067647;
+  --cf-success-strong: #05603a;
+  --cf-success-bg: #ecfdf3;
+  --cf-success-strong-bg: #d1fadf;
+  /* 实色填充底色：light 取值即原状态色（本就是饱和暗色，白字达标） */
+  --cf-success-fill: #067647;
+  --cf-running: #175cd3;
+  --cf-running-bg: #e0eaff;
+  --cf-blocked: #b54708;
+  --cf-blocked-bg: #fffaeb;
+  --cf-blocked-fill: #b54708;
+  --cf-failed: #b42318;
+  --cf-failed-strong: #7f1d1d;
+  --cf-failed-bg: #fef3f2;
+  --cf-failed-strong-bg: #fee4e2;
+  --cf-failed-fill: #b42318;
+  /* 破坏性/错误 UI 语义：v1.1 与 failed 同值，主题化时才分道 */
+  --cf-danger: var(--cf-failed);
+  --cf-danger-bg: var(--cf-failed-bg);
+
+  /* —— 中性填充（徽章/骨架屏） —— */
+  --cf-neutral: #475467;
+  --cf-neutral-soft: #98a2b3;
+  --cf-neutral-badge-bg: #eef2f6;
+  --cf-skeleton: #ececf1;
+  --cf-skeleton-hi: #f5f5f7;
+
+  /* —— 工具类徽标（Plan 6 观察台）——file 类（Write/Edit/Read）与
+     shell（Bash）分色，其余工具走中性徽章底。独立于状态色语义：工具
+     分类 ≠ 节点状态，不与五态色混用，未来主题化时各自演化。 —— */
+  --cf-tool-file: #0f766e;
+  --cf-tool-file-bg: #ccfbf1;
+  --cf-tool-shell: #6941c6;
+  --cf-tool-shell-bg: #f4f3ff;
+
+  /* —— 选中/状态光环（box-shadow 扩散色，随状态色取同色低透明度） —— */
+  --cf-ring-accent: rgba(67, 56, 202, 0.25);
+  --cf-ring-accent-soft: rgba(67, 56, 202, 0.15);
+  --cf-ring-running: rgba(23, 92, 211, 0.25);
+  --cf-ring-running-strong: rgba(23, 92, 211, 0.45);
+  --cf-ring-success: rgba(6, 118, 71, 0.2);
+  --cf-ring-blocked: rgba(181, 71, 8, 0.2);
+  --cf-ring-blocked-strong: rgba(181, 71, 8, 0.3);
+  --cf-ring-failed: rgba(180, 35, 24, 0.25);
+  --cf-ring-failed-strong: rgba(180, 35, 24, 0.3);
+  --cf-shadow-drawer: rgba(16, 24, 40, 0.12);
+
+  /* —— 间距刻度 —— */
+  --cf-space-1: 4px;
+  --cf-space-2: 8px;
+  --cf-space-3: 12px;
+  --cf-space-4: 16px;
+
+  /* —— 圆角 —— */
+  --cf-radius: 8px;
+  --cf-radius-sm: 6px;
+  --cf-radius-pill: 999px;
+
+  /* —— 字号刻度（工作台层级：页面标题/区块标题/正文/辅助文字/徽标） —— */
+  --cf-font-size-lg: 18px;
+  --cf-font-size-md: 14px;
+  --cf-font-size-sm: 13px;
+  --cf-font-size-xs: 12px;
+
+  /* —— 控件高度（按钮/输入/下拉统一档位，布局对齐不再逐处写死） —— */
+  --cf-control-h: 32px;
+  --cf-control-h-sm: 26px;
+
+  /* —— 阴影（卡片悬浮 / 弹层 / 抽屉） —— */
+  --cf-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.08);
+  --cf-shadow-md: 0 4px 12px rgba(16, 24, 40, 0.12);
+  --cf-shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.18);
+  --cf-overlay: rgba(16, 24, 40, 0.45);
+
+  /* —— 侧栏（工作台壳）：宽度与折叠态 —— */
+  --cf-sidebar-w: 188px;
+  --cf-gutter: 24px;
+  --cf-bar-height: 56px;
+
+  /* —— 字体栈 —— */
+  --cf-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --cf-font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+/**
+ * 深色主题：仅覆写变量值，组件样式零改动。表面/文字/边框整体压暗；
+ * 状态原色提亮以在暗底上保持对比度（只供文字/描边）。所有 *-fill 填充
+ * token（accent/success/blocked/failed）深色下必须保持饱和暗值、不得
+ * 提亮——它们垫在 --cf-text-on-fill 白字下面，提亮会让对比度跌破
+ * WCAG 4.5:1（accent 亮靛 #9ca6ff 垫白字只有 2.3:1，是前车之鉴）。
+ * 光环色不覆写：饱和色的低透明扩散在暗底上依然成立。
+ *
+ * 生效方式：`data-theme` 属性由 useTheme 写到 `<html>` 上——跟随系统时
+ * composable 监听 matchMedia 实时翻转属性，手动切换直接覆写。比留在
+ * `@media (prefers-color-scheme)` 里多出"手动覆盖系统"这一档，且避免
+ * 两套选择器重复维护同一份暗色值。
+ */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --cf-bg: #0b1220;
+  --cf-surface: #121d2c;
+  --cf-surface-muted: #162336;
+  --cf-shell: #0e1928;
+  --cf-hero-tint: #153947;
+  --cf-border: #26364a;
+  --cf-border-soft: #213044;
+  --cf-border-strong: #3a5068;
+  --cf-border-hover: #5b6479;
+  --cf-node-border: #4a5264;
+  --cf-text: #e7e9ef;
+  --cf-text-secondary: #b0b8c9;
+  --cf-text-tertiary: #8d95a8;
+  --cf-accent: #76dff4;
+  --cf-accent-fill: #12647d;
+  --cf-accent-bg: #163646;
+  --cf-success: #4bd393;
+  --cf-success-strong: #35b87a;
+  --cf-success-bg: #143426;
+  --cf-success-strong-bg: #123626;
+  /* 填充 token 保持饱和暗值（白字 ≥4.5:1）：success 5.0 / blocked 5.1 /
+     failed 5.0，与 accent-fill(#575cc9 ≈5.5) 同一对比度档位 */
+  --cf-success-fill: #0d8049;
+  --cf-running: #6aa5ff;
+  --cf-running-bg: #1d2c4d;
+  --cf-blocked: #f0a35c;
+  --cf-blocked-bg: #3a2a14;
+  --cf-blocked-fill: #b3520a;
+  --cf-failed: #ff8a7e;
+  --cf-failed-strong: #ff8a7e;
+  --cf-failed-bg: #3d1f1c;
+  --cf-failed-strong-bg: #3d1f1c;
+  --cf-failed-fill: #cb3a2c;
+  --cf-neutral: #3d4554;
+  --cf-neutral-soft: #7d8698;
+  --cf-neutral-badge-bg: #2a3040;
+  --cf-skeleton: #232936;
+  --cf-skeleton-hi: #2c3342;
+  --cf-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --cf-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --cf-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --cf-overlay: rgba(0, 0, 0, 0.6);
+  --cf-shadow-drawer: rgba(0, 0, 0, 0.5);
+  /* 工具徽标分类色：原色提亮（只作文字），bg 压暗保持同色系深底 */
+  --cf-tool-file: #5eead4;
+  --cf-tool-file-bg: #14332e;
+  --cf-tool-shell: #c3b5fd;
+  --cf-tool-shell-bg: #2b2856;
+}
+:root:not([data-theme='dark']) {
+  color-scheme: light;
+}
+
+/*
+ * 全局基线：UA 默认 body margin(8px) 会与 App 壳的 100vh 布局叠加出恒定
+ * 滚动条——归零；背景/前景/字体挂 token，未显式着色的文本也随主题走。
+ */
+body {
+  margin: 0;
+  background: var(--cf-bg);
+  color: var(--cf-text);
+  font-family: var(--cf-font);
+}
+
+:focus-visible { outline: 2px solid var(--cf-accent); outline-offset: 3px; }
+.cf-page { width: 100%; min-width: 0; padding: var(--cf-gutter); box-sizing: border-box; }
+@media (max-width: 880px) { :root { --cf-gutter: 12px; } }
+.cf-page-head { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 16px; }
+.cf-page-head h1 { margin: 0; font-size: clamp(24px, 3vw, 34px); letter-spacing: -.035em; line-height: 1.15; }
+.cf-page-head p { margin: 8px 0 0; color: var(--cf-text-secondary); font-size: 14px; }
+.cf-page-head .cf-eyebrow { margin: 0 0 8px; color: var(--cf-accent); font-weight: 700; font-size: 12px; letter-spacing: .12em; }
+.cf-actions, .cf-list-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.cf-list-meta { justify-content: space-between; color: var(--cf-text-secondary); font-size: 13px; }
+.cf-button { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; box-sizing: border-box; border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); padding: 5px 12px; background: var(--cf-surface); color: var(--cf-text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+.cf-button:hover { border-color: var(--cf-accent); }
+.cf-button--primary { background: var(--cf-accent-fill); color: var(--cf-text-on-fill); border-color: transparent; }
+.cf-button:disabled { opacity: .6; cursor: not-allowed; }
+.cf-back { color: var(--cf-accent); font-size: 13px; font-weight: 600; text-decoration: none; }
+.cf-back:hover { text-decoration: underline; }
+.cf-skip { position: fixed; top: 8px; left: 8px; z-index: 1100; background: var(--cf-surface); color: var(--cf-text); padding: 8px; transform: translateY(-160%); }
+.cf-skip:focus { transform: none; }

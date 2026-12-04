@@ -1,0 +1,8 @@
+apiVersion: caesarflow/v1
+name: ghost-demo
+targets: [claude-code]
+nodes:
+  - id: a
+    type: agent
+    template: ghost-template
+edges: []

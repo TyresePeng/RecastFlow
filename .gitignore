@@ -1,0 +1,26 @@
+# Dependencies and build/test output
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+*.tgz
+*.log
+
+# Local secrets and tool configuration
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local skill library, sessions, backups and generated CLI configuration
+/skills/
+.caesarflow/
+.claude/
+.opencode/

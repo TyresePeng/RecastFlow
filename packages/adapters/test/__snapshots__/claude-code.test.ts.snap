@@ -1,0 +1,417 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`claudeCodeAdapter.compile (example) > GOLDEN: full compile output is pinned 1`] = `
+[
+  {
+    "content": "---
+name: 'specify'
+description: 'Writes the spec from a feature request'
+tools:
+  - 'Read'
+  - 'Glob'
+  - 'Grep'
+---
+
+Write a concise spec (problem, goals, non-goals, acceptance criteria) to the artifact path assigned by the pipeline.
+
+## Flow
+- Upstream: No upstream node. Gather requirements from the user request.
+- Your artifact: write your result to docs/caesarflow/feature-dev/specify.md.
+- Downstream: plan. After finishing, hand off there.
+",
+    "path": ".claude/agents/specify.md",
+  },
+  {
+    "content": "---
+name: 'plan'
+description: 'Turns a spec into an implementation plan'
+---
+
+Turn the upstream spec into a step-by-step implementation plan with file-level changes and risks.
+
+## Flow
+- Upstream: specify. Read their artifacts under docs/caesarflow/feature-dev/ before starting.
+- Your artifact: write your result to docs/caesarflow/feature-dev/plan.md.
+- Downstream: human-review. After finishing, hand off there.
+",
+    "path": ".claude/agents/plan.md",
+  },
+  {
+    "content": "---
+name: 'implement'
+description: 'Implements a task per the plan'
+---
+
+Implement exactly the assigned task from the plan. Keep changes minimal and consistent with existing style.
+
+## Flow
+- Upstream: human-review. Read their artifacts under docs/caesarflow/feature-dev/ before starting.
+- Your artifact: write your result to docs/caesarflow/feature-dev/implement.md.
+- Downstream: none. This is the final step.
+",
+    "path": ".claude/agents/implement.md",
+  },
+  {
+    "content": "# pipeline feature-dev
+标准特性开发流程（spec-kit 式阶段门禁）
+
+Execute the following steps strictly in order. All artifacts go under
+docs/caesarflow/feature-dev/<node-id>.md. Read upstream artifacts before each step.
+
+1. specify: agent (spec-writer) — delegate via the subagent named "specify"
+2. plan: agent (planner) — delegate via the subagent named "plan"
+3. human-review: GATE (wait for human approval before continuing)
+   Use an AskUserQuestion-style prompt; do NOT proceed without explicit approval.
+4. implement: agent (implementer) — delegate via the subagent named "implement"
+
+At every human gate, stop and wait for the user. Do not skip gates.",
+    "path": ".claude/commands/pipeline-feature-dev.md",
+  },
+  {
+    "content": "#!/usr/bin/env node
+// caesarflow hook emitter (v2: full-tool telemetry + node events).
+// - Node events: SubagentStart/SubagentStop (preferred) + PreToolUse on Task|Agent
+//   as fallback for older CLIs without Subagent* events.
+// - Tool events (Plan 6 observatory): PreToolUse/PostToolUse on ALL tools emit
+//   tool_start/tool_done. Metadata is deliberately minimal (privacy boundary):
+//   file-class tools report only the target path, Bash reports the command
+//   truncated to 200 chars, everything else reports just the tool name. Conversation
+//   and file CONTENT never enter the system.
+// - Spawn tools (Task/Agent) never emit tool events: their lifecycle is owned by
+//   node_start/node_done (and both fire on the same PreToolUse) — a tool event
+//   would double-record on the timeline.
+// - tool_done carries no ok/fail flag: the PostToolUse payload has no reliable
+//   status signal; recording a guess would corrupt the log. Known limitation.
+// Real-machine verification is still pending (docs/superpowers/spikes/2026-11-18-hooks-spike.md).
+// Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
+import { appendFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+// Privacy boundary: command metadata is a summary, never the full transcript.
+const COMMAND_LIMIT = 200
+// File-class tools carry the target path under one of these keys (varies across CLI versions).
+const FILE_PATH_KEYS = ['file_path', 'notebook_path']
+
+// Extract path/command metadata for a tool_start event. File-class path wins over
+// command (the two key sets never co-occur in practice); anything else reports no metadata.
+const metadataOf = (toolName, toolInput) => {
+  if (!toolInput || typeof toolInput !== 'object') return {}
+  for (const key of FILE_PATH_KEYS) {
+    const value = toolInput[key]
+    if (typeof value === 'string' && value.length > 0) return { path: value }
+  }
+  if (toolName === 'Bash') {
+    const value = toolInput.command
+    if (typeof value === 'string' && value.length > 0) return { command: value.slice(0, COMMAND_LIMIT) }
+  }
+  return {}
+}
+
+// Node names must be strings: any other shape (number/object from a hostile or
+// drifted payload) would violate the node event contract (node: string) — skip
+// silently, mirroring the opencode plugin's resolveNode.
+const asNode = (v) => (typeof v === 'string' && v.length > 0 ? v : null)
+
+const writeEvent = async (sessionId, event) => {
+  // NOTE: assumes claude is launched at the project root; a subdirectory launch
+  // writes to <subdir>/.caesarflow/sessions. Plan 3's \`caesarflow hook\` will
+  // resolve the root by walking up for .caesarflow/ instead.
+  const dir = join(process.cwd(), '.caesarflow', 'sessions')
+  await mkdir(dir, { recursive: true })
+  // session_id is host-generated (UUID in practice); sanitize is defense-in-depth
+  // and kept identical to the opencode side (writeRecord) so both adapters emit
+  // the same filename alphabet for one session.
+  const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, '_')
+  await appendFile(join(dir, safe + '.jsonl'), JSON.stringify(event) + '\\n')
+}
+
+let raw = ''
+process.stdin.on('data', (d) => { raw += d })
+process.stdin.on('end', async () => {
+  try {
+    const input = JSON.parse(raw)
+    const sessionId = input.session_id
+    if (!sessionId) process.exit(0)
+    const eventName = input.hook_event_name
+    const tool = input.tool_name
+    let kind = null
+    let node = null
+    let toolEvent = null
+    if (eventName === 'SubagentStart') {
+      kind = 'node_start'
+      node = asNode(input.agent_type)
+    } else if (eventName === 'SubagentStop') {
+      kind = 'node_done'
+      node = asNode(input.agent_type)
+    } else if (eventName === 'PreToolUse' && (tool === 'Task' || tool === 'Agent')) {
+      // NOTE: modern CLIs also fire SubagentStart for the same spawn — duplicate node_start events are expected; core's applyEvent reducer is last-event-wins.
+      // NOTE: on legacy CLIs without SubagentStop, node_done is never recorded (sessions appear in-progress); Plan 3 supersedes.
+      // NOTE: spawn tools stop here — no tool_start for Task/Agent (see header).
+      kind = 'node_start'
+      node = asNode(input.tool_input ? input.tool_input.subagent_type : null)
+    } else if (eventName === 'PreToolUse' && typeof tool === 'string' && tool.length > 0) {
+      toolEvent = { ts: Date.now(), event: 'tool_start', tool: tool, ...metadataOf(tool, input.tool_input) }
+    } else if (eventName === 'PostToolUse' && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
+      // tool name only: no ok/fail is derivable from the PostToolUse payload (see header).
+      toolEvent = { ts: Date.now(), event: 'tool_done', tool: tool }
+    }
+    if (toolEvent) {
+      await writeEvent(sessionId, toolEvent)
+      process.exit(0)
+    }
+    if (!kind || !node) process.exit(0)
+    await writeEvent(sessionId, { ts: Date.now(), event: kind, node: node })
+  } catch {
+    process.exit(0) // hooks must never break the CLI
+  }
+})
+",
+    "path": ".claude/hooks/caesarflow-report.mjs",
+  },
+  {
+    "content": "{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ]
+  }
+}
+",
+    "path": ".claude/settings.json",
+  },
+]
+`;
+
+exports[`claudeCodeAdapter.compile (mixed) > GOLDEN: mixed compile output is pinned 1`] = `
+[
+  {
+    "content": "---
+name: 'flow'
+description: 'Git branch/commit workflow skill'
+---
+
+Work on a dedicated branch per feature (e.g. feat/<short-name>). Commit in conventional-commit style (feat:, fix:, docs:, refactor:, test:, chore:). Before opening a PR, verify the checklist: tests pass, lint clean, docs updated, no leftover debug code.
+
+## Flow
+- Upstream: prep. Read their artifacts under docs/caesarflow/mixed-demo/ before starting.
+- Your artifact: write your result to docs/caesarflow/mixed-demo/flow.md.
+- Downstream: auto. After finishing, hand off there.
+",
+    "path": ".claude/skills/git-workflow/SKILL.md",
+  },
+  {
+    "content": "---
+name: 'custom'
+description: 'legacy-reviewer'
+---
+
+Delegate to the existing project agent named "legacy-reviewer".
+Ensure the "Agent" (formerly "Task") tool is available to this wrapper.
+
+## Flow
+- Upstream: No upstream node. Gather requirements from the user request.
+- Your artifact: write your result to docs/caesarflow/mixed-demo/custom.md.
+- Downstream: auto. After finishing, hand off there.
+",
+    "path": ".claude/agents/custom.md",
+  },
+  {
+    "content": "# pipeline mixed-demo
+
+Execute the following steps strictly in order. All artifacts go under
+docs/caesarflow/mixed-demo/<node-id>.md. Read upstream artifacts before each step.
+
+1. prep: run command: git checkout -b feature
+2. custom: agent (legacy-reviewer) — delegate via the subagent named "custom"
+3. flow: skill (git-workflow) — follow the skill "git-workflow"
+4. auto: GATE (auto — proceed automatically after summarizing)",
+    "path": ".claude/commands/pipeline-mixed-demo.md",
+  },
+  {
+    "content": "#!/usr/bin/env node
+// caesarflow hook emitter (v2: full-tool telemetry + node events).
+// - Node events: SubagentStart/SubagentStop (preferred) + PreToolUse on Task|Agent
+//   as fallback for older CLIs without Subagent* events.
+// - Tool events (Plan 6 observatory): PreToolUse/PostToolUse on ALL tools emit
+//   tool_start/tool_done. Metadata is deliberately minimal (privacy boundary):
+//   file-class tools report only the target path, Bash reports the command
+//   truncated to 200 chars, everything else reports just the tool name. Conversation
+//   and file CONTENT never enter the system.
+// - Spawn tools (Task/Agent) never emit tool events: their lifecycle is owned by
+//   node_start/node_done (and both fire on the same PreToolUse) — a tool event
+//   would double-record on the timeline.
+// - tool_done carries no ok/fail flag: the PostToolUse payload has no reliable
+//   status signal; recording a guess would corrupt the log. Known limitation.
+// Real-machine verification is still pending (docs/superpowers/spikes/2026-11-18-hooks-spike.md).
+// Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
+import { appendFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+// Privacy boundary: command metadata is a summary, never the full transcript.
+const COMMAND_LIMIT = 200
+// File-class tools carry the target path under one of these keys (varies across CLI versions).
+const FILE_PATH_KEYS = ['file_path', 'notebook_path']
+
+// Extract path/command metadata for a tool_start event. File-class path wins over
+// command (the two key sets never co-occur in practice); anything else reports no metadata.
+const metadataOf = (toolName, toolInput) => {
+  if (!toolInput || typeof toolInput !== 'object') return {}
+  for (const key of FILE_PATH_KEYS) {
+    const value = toolInput[key]
+    if (typeof value === 'string' && value.length > 0) return { path: value }
+  }
+  if (toolName === 'Bash') {
+    const value = toolInput.command
+    if (typeof value === 'string' && value.length > 0) return { command: value.slice(0, COMMAND_LIMIT) }
+  }
+  return {}
+}
+
+// Node names must be strings: any other shape (number/object from a hostile or
+// drifted payload) would violate the node event contract (node: string) — skip
+// silently, mirroring the opencode plugin's resolveNode.
+const asNode = (v) => (typeof v === 'string' && v.length > 0 ? v : null)
+
+const writeEvent = async (sessionId, event) => {
+  // NOTE: assumes claude is launched at the project root; a subdirectory launch
+  // writes to <subdir>/.caesarflow/sessions. Plan 3's \`caesarflow hook\` will
+  // resolve the root by walking up for .caesarflow/ instead.
+  const dir = join(process.cwd(), '.caesarflow', 'sessions')
+  await mkdir(dir, { recursive: true })
+  // session_id is host-generated (UUID in practice); sanitize is defense-in-depth
+  // and kept identical to the opencode side (writeRecord) so both adapters emit
+  // the same filename alphabet for one session.
+  const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, '_')
+  await appendFile(join(dir, safe + '.jsonl'), JSON.stringify(event) + '\\n')
+}
+
+let raw = ''
+process.stdin.on('data', (d) => { raw += d })
+process.stdin.on('end', async () => {
+  try {
+    const input = JSON.parse(raw)
+    const sessionId = input.session_id
+    if (!sessionId) process.exit(0)
+    const eventName = input.hook_event_name
+    const tool = input.tool_name
+    let kind = null
+    let node = null
+    let toolEvent = null
+    if (eventName === 'SubagentStart') {
+      kind = 'node_start'
+      node = asNode(input.agent_type)
+    } else if (eventName === 'SubagentStop') {
+      kind = 'node_done'
+      node = asNode(input.agent_type)
+    } else if (eventName === 'PreToolUse' && (tool === 'Task' || tool === 'Agent')) {
+      // NOTE: modern CLIs also fire SubagentStart for the same spawn — duplicate node_start events are expected; core's applyEvent reducer is last-event-wins.
+      // NOTE: on legacy CLIs without SubagentStop, node_done is never recorded (sessions appear in-progress); Plan 3 supersedes.
+      // NOTE: spawn tools stop here — no tool_start for Task/Agent (see header).
+      kind = 'node_start'
+      node = asNode(input.tool_input ? input.tool_input.subagent_type : null)
+    } else if (eventName === 'PreToolUse' && typeof tool === 'string' && tool.length > 0) {
+      toolEvent = { ts: Date.now(), event: 'tool_start', tool: tool, ...metadataOf(tool, input.tool_input) }
+    } else if (eventName === 'PostToolUse' && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
+      // tool name only: no ok/fail is derivable from the PostToolUse payload (see header).
+      toolEvent = { ts: Date.now(), event: 'tool_done', tool: tool }
+    }
+    if (toolEvent) {
+      await writeEvent(sessionId, toolEvent)
+      process.exit(0)
+    }
+    if (!kind || !node) process.exit(0)
+    await writeEvent(sessionId, { ts: Date.now(), event: kind, node: node })
+  } catch {
+    process.exit(0) // hooks must never break the CLI
+  }
+})
+",
+    "path": ".claude/hooks/caesarflow-report.mjs",
+  },
+  {
+    "content": "{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ]
+  }
+}
+",
+    "path": ".claude/settings.json",
+  },
+]
+`;

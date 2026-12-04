@@ -1,0 +1,12 @@
+{
+  "name": "@caesarflow/core",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "browser": "dist/browser.js",
+  "types": "dist/index.d.ts",
+  "scripts": { "build": "tsc", "test": "vitest run" },
+  "dependencies": { "zod": "^3.23.0", "yaml": "^2.5.0" },
+  "devDependencies": { "vitest": "^2.1.0" }
+}

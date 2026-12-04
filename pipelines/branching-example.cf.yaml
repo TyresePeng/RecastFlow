@@ -1,0 +1,22 @@
+apiVersion: caesarflow/v1
+name: branching-example
+description: 验证成功后审查，失败时请人工确认
+targets: [claude-code, opencode]
+nodes:
+  - id: verify
+    type: agent
+    template: verifier
+  - id: review
+    type: agent
+    template: reviewer
+  - id: inspect-failure
+    type: gate
+    mode: human
+edges:
+  - from: verify
+    to: review
+    when: on-success
+  - from: verify
+    to: inspect-failure
+    when: on-failure
+    label: 检查失败原因

@@ -1,0 +1,11 @@
+{
+  "name": "@caesarflow/adapters",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": { "build": "tsc", "test": "vitest run" },
+  "dependencies": { "@caesarflow/core": "workspace:*" },
+  "devDependencies": { "vitest": "^2.1.0" }
+}

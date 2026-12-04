@@ -1,0 +1,21 @@
+# command/skill/gate-auto/非内置模板 agent 混合节点覆盖 fixture（Task 5/6 golden 快照共用）
+apiVersion: caesarflow/v1
+name: mixed-demo
+targets: [claude-code]
+nodes:
+  - id: prep
+    type: command
+    command: "git checkout -b feature"
+  - id: flow
+    type: skill
+    template: git-workflow
+  - id: auto
+    type: gate
+    mode: auto
+  - id: custom
+    type: agent
+    template: legacy-reviewer
+edges:
+  - [prep, flow]
+  - [flow, auto]
+  - [custom, auto]

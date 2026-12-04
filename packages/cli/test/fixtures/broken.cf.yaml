@@ -1,0 +1,13 @@
+apiVersion: caesarflow/v1
+name: broken
+targets: [claude-code]
+nodes:
+  - id: a
+    type: agent
+    template: t
+  - id: b
+    type: agent
+    template: t
+edges:
+  - [a, b]
+  - [b, a]

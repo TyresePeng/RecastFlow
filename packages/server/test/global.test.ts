@@ -1,0 +1,164 @@
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { Server as HttpServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  ensureGlobalService,
+  globalServicePaths,
+  startGlobalService,
+  type GlobalService,
+} from '../src/global.js'
+
+let dataRoot: string
+let handles: GlobalService[]
+let blockers: HttpServer[]
+let spawnedPids: Set<number>
+
+async function poll(accept: () => boolean, timeout = 5000): Promise<void> {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    if (accept()) return
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw new Error('condition not met before timeout')
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+beforeEach(() => {
+  dataRoot = mkdtempSync(join(tmpdir(), 'cf-global-'))
+  handles = []
+  blockers = []
+  spawnedPids = new Set()
+})
+
+afterEach(async () => {
+  for (const handle of handles.reverse()) await handle.close().catch(() => {})
+  for (const blocker of blockers) {
+    if (blocker.listening) await new Promise<void>((resolve) => blocker.close(() => resolve()))
+  }
+  for (const pid of spawnedPids) {
+    if (!alive(pid)) continue
+    process.kill(pid, 'SIGTERM')
+    await poll(() => !existsSync(globalServicePaths(dataRoot).runtime)).catch(() => {})
+    if (alive(pid)) process.kill(pid, 'SIGKILL')
+  }
+  rmSync(dataRoot, { recursive: true, force: true })
+})
+
+describe('global service lifecycle', () => {
+  it('serves health, writes runtime atomically, deduplicates in-process starts and cleans only its files', async () => {
+    const handle = await startGlobalService({ dataRoot, port: 0 })
+    expect(handle).not.toBeNull()
+    if (handle === null) return
+    handles.push(handle)
+    const paths = globalServicePaths(dataRoot)
+    const runtime = JSON.parse(readFileSync(paths.runtime, 'utf8')) as typeof handle.runtime
+    expect(runtime).toEqual(handle.runtime)
+    expect(JSON.parse(readFileSync(paths.lock, 'utf8'))).toEqual({
+      pid: process.pid,
+      startedAt: runtime.startedAt,
+    })
+    expect(readdirSync(dataRoot).some((file) => file.endsWith('.tmp'))).toBe(false)
+
+    const response = await fetch(`http://127.0.0.1:${runtime.port}/api/health`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true, pid: process.pid, version: runtime.version, scope: 'global' })
+    const duplicate = await startGlobalService({ dataRoot, port: 0 })
+    expect(duplicate).toBe(handle)
+
+    await handle.close()
+    expect(existsSync(paths.runtime)).toBe(false)
+    expect(existsSync(paths.lock)).toBe(false)
+  })
+
+  it('adopts a lock precreated with the current/child pid and preserves its startedAt identity', async () => {
+    const paths = globalServicePaths(dataRoot)
+    const startedAt = '2026-01-02T03:04:05.000Z'
+    writeFileSync(paths.lock, JSON.stringify({ pid: process.pid, startedAt }))
+    const handle = await startGlobalService({ dataRoot, port: 0 })
+    expect(handle).not.toBeNull()
+    if (handle === null) return
+    handles.push(handle)
+    expect(handle.runtime.startedAt).toBe(startedAt)
+    expect(JSON.parse(readFileSync(paths.lock, 'utf8')).startedAt).toBe(startedAt)
+  })
+
+  it('replaces stale pid/lock state without signaling the stale pid', async () => {
+    const paths = globalServicePaths(dataRoot)
+    writeFileSync(paths.lock, JSON.stringify({ pid: 999_999, startedAt: 'stale-lock' }))
+    writeFileSync(paths.runtime, JSON.stringify({ pid: 999_999, port: 4317, version: 'old', startedAt: 'stale-lock' }))
+    const handle = await startGlobalService({ dataRoot, port: 0 })
+    expect(handle).not.toBeNull()
+    if (handle === null) return
+    handles.push(handle)
+    expect(handle.runtime.pid).toBe(process.pid)
+    expect(handle.runtime.startedAt).not.toBe('stale-lock')
+  })
+
+  it('exits without touching a lock or runtime owned by another live process', async () => {
+    const paths = globalServicePaths(dataRoot)
+    const lock = { pid: 1, startedAt: 'other-live-process' }
+    const runtime = { pid: 1, port: 65534, version: 'other', startedAt: 'other-live-process' }
+    writeFileSync(paths.lock, JSON.stringify(lock))
+    writeFileSync(paths.runtime, JSON.stringify(runtime))
+    expect(await startGlobalService({ dataRoot, port: 0 })).toBeNull()
+    expect(JSON.parse(readFileSync(paths.lock, 'utf8'))).toEqual(lock)
+    expect(JSON.parse(readFileSync(paths.runtime, 'utf8'))).toEqual(runtime)
+  })
+
+  it('falls back to an ephemeral port on EADDRINUSE and leaves the occupying process running', async () => {
+    const blocker = createServer()
+    blockers.push(blocker)
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve))
+    const address = blocker.address()
+    if (address === null || typeof address === 'string') throw new Error('missing blocker port')
+    const handle = await startGlobalService({ dataRoot, port: address.port })
+    expect(handle).not.toBeNull()
+    if (handle === null) return
+    handles.push(handle)
+    expect(handle.runtime.port).not.toBe(address.port)
+    expect(handle.runtime.port).toBeGreaterThan(0)
+    expect(blocker.listening).toBe(true)
+    expect((await fetch(`http://127.0.0.1:${handle.runtime.port}/api/health`)).status).toBe(200)
+  })
+
+  it('does not remove runtime/lock if their ownership changed before shutdown', async () => {
+    const handle = await startGlobalService({ dataRoot, port: 0 })
+    expect(handle).not.toBeNull()
+    if (handle === null) return
+    handles.push(handle)
+    const paths = globalServicePaths(dataRoot)
+    const foreignLock = { pid: 1, startedAt: 'replacement' }
+    const foreignRuntime = { ...foreignLock, port: 65534, version: 'replacement' }
+    writeFileSync(paths.lock, JSON.stringify(foreignLock))
+    writeFileSync(paths.runtime, JSON.stringify(foreignRuntime))
+    await handle.close()
+    expect(JSON.parse(readFileSync(paths.lock, 'utf8'))).toEqual(foreignLock)
+    expect(JSON.parse(readFileSync(paths.runtime, 'utf8'))).toEqual(foreignRuntime)
+  })
+
+  it('lazy-starts a detached entry and reuses the healthy child on a second call', { timeout: 15_000 }, async () => {
+    const entry = fileURLToPath(new URL('../dist/global.js', import.meta.url))
+    const runtime = await ensureGlobalService({ dataRoot, entry })
+    spawnedPids.add(runtime.pid)
+    expect(runtime.pid).not.toBe(process.pid)
+    expect((await fetch(`http://127.0.0.1:${runtime.port}/api/health`)).status).toBe(200)
+    const again = await ensureGlobalService({ dataRoot, entry })
+    expect(again).toEqual(runtime)
+
+    process.kill(runtime.pid, 'SIGTERM')
+    await poll(() => !existsSync(globalServicePaths(dataRoot).runtime) && !existsSync(globalServicePaths(dataRoot).lock))
+    spawnedPids.delete(runtime.pid)
+  })
+})
