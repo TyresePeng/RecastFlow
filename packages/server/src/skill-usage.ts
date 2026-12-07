@@ -9,7 +9,7 @@ export function summarizeSkillUsage(sessions: ProjectSession[], since: number) {
     const confirmed = new Set<string>()
     for (const event of run.events) {
       if (event.event === 'tool_done' && event.tool === confirmedTool && event.callId &&
-          (run.cli === 'claude-code' || event.status === 'completed')) confirmed.add(event.callId)
+          event.status !== 'failed' && (run.cli === 'claude-code' || event.status === 'completed')) confirmed.add(event.callId)
     }
     const counts = new Map<string, { calls: number; confirmedLoads: number }>()
     for (const event of run.events) {

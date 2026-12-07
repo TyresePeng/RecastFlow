@@ -33,6 +33,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, parse, resolve } from 'node:path'
 
 const COMMAND_LIMIT = 200
+const DESCRIPTION_LIMIT = 160
 const CLI_IDS = ['claude-code', 'opencode']
 const rootDirectory = () => resolve(process.env.CAESARFLOW_HOME || join(homedir(), '.caesarflow'))
 const nowIso = () => new Date().toISOString()
@@ -189,14 +190,26 @@ function wakeService() {
 
 function metadataOf(cli, tool, args) {
   if (!args || typeof args !== 'object') return {}
+  if (['grep', 'glob', 'glob_tool'].includes(tool.toLowerCase())) {
+    return {
+      ...(asNonEmptyString(args.pattern) ? { pattern: args.pattern.slice(0, COMMAND_LIMIT) } : {}),
+      ...(asNonEmptyString(args.path) ? { scope: args.path.slice(0, 4096) } : {}),
+    }
+  }
   const keys = cli === 'opencode'
     ? ['file_path', 'filePath', 'notebook_path', 'notebookPath']
     : ['file_path', 'notebook_path']
   for (const key of keys) {
-    if (asNonEmptyString(args[key])) return { path: args[key] }
+    if (asNonEmptyString(args[key])) return { path: args[key].slice(0, 4096) }
   }
   if ((cli === 'opencode' && tool === 'bash') || (cli === 'claude-code' && tool === 'Bash')) {
-    if (asNonEmptyString(args.command)) return { command: args.command.slice(0, COMMAND_LIMIT) }
+    const description = typeof args.description === 'string'
+      ? args.description.trim().slice(0, DESCRIPTION_LIMIT).trimEnd()
+      : ''
+    return {
+      ...(asNonEmptyString(args.command) ? { command: args.command.slice(0, COMMAND_LIMIT) } : {}),
+      ...(description ? { description } : {}),
+    }
   }
   return {}
 }
@@ -209,6 +222,8 @@ function resolveNode(args) {
   }
   return null
 }
+
+const recordedParents = new Map()
 
 function writeEvent({ cli, sessionId, cwd, event, onlyIfNew = false, skipIfLast = null }) {
   const config = readConfig()
@@ -224,6 +239,20 @@ function writeEvent({ cli, sessionId, cwd, event, onlyIfNew = false, skipIfLast 
   // 状态变化高频到达，文件已存在即视为已物化，直接跳过（避免 project.json
   // 的 updatedAt 被每次事件刷新，也避免重复 session_start 记录）。
   if (onlyIfNew && existsSync(file)) return false
+  if (event.event === 'session_parent') {
+    if (recordedParents.get(file) === event.parentId && existsSync(file)) return false
+    if (existsSync(file)) {
+      try {
+        if (readFileSync(file, 'utf8').split('\n').some(line => {
+          if (!line.includes('session_parent')) return false
+          try { const row = JSON.parse(line); return row.event === 'session_parent' && row.parentId === event.parentId } catch { return false }
+        })) {
+          rememberParent(file, event.parentId)
+          return false
+        }
+      } catch {}
+    }
+  }
   // skipIfLast：生命周期事件去重——连续重复的 busy/idle（同一回合内多次
   // 状态回调、retry→busy 等）只在最后一条与目标事件同类时跳过，正常活动
   // （工具事件等）夹在中间则照常追加。
@@ -254,19 +283,35 @@ function writeEvent({ cli, sessionId, cwd, event, onlyIfNew = false, skipIfLast 
   const start = { ts: event.ts, event: 'session_start', pipeline: '', cli }
   const records = needsStart ? [start, event] : [event]
   appendFileSync(file, records.map((item) => JSON.stringify(item)).join('\n') + '\n', 'utf8')
+  if (event.event === 'session_parent') rememberParent(file, event.parentId)
   wakeService()
   return true
 }
 
-function validSkillCallId(callId) {
+function rememberParent(file, parentId) {
+  recordedParents.set(file, parentId)
+  if (recordedParents.size > 2048) recordedParents.delete(recordedParents.keys().next().value)
+}
+
+function validToolCallId(callId) {
   return typeof callId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(callId)
 }
 
-function skillMetadata(tool, args, callId) {
+function skillMetadata(tool, args) {
   if ((tool !== 'Skill' && tool !== 'skill') || !args || typeof args !== 'object') return {}
   const skill = tool === 'Skill' ? args.skill : args.name
   if (typeof skill !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(skill)) return {}
-  return { skill, ...(validSkillCallId(callId) ? { callId } : {}) }
+  return { skill }
+}
+
+function callMetadata(callId) {
+  return validToolCallId(callId) ? { callId } : {}
+}
+
+function exitMetadata(tool, exitCode) {
+  return tool.toLowerCase() === 'bash' && Number.isSafeInteger(exitCode)
+    ? { exitCode, status: exitCode === 0 ? 'completed' : 'failed' }
+    : {}
 }
 
 export async function recordClaudePayload(payload) {
@@ -297,11 +342,12 @@ export async function recordClaudePayload(payload) {
       const node = resolveNode(input.tool_input)
       if (node) event = { ts: Date.now(), event: 'node_start', node }
     } else if (eventName === 'PreToolUse' && asNonEmptyString(tool)) {
-      const metadata = tool === 'Skill' ? skillMetadata(tool, input.tool_input, input.tool_use_id) : metadataOf('claude-code', tool, input.tool_input)
-      event = { ts: Date.now(), event: 'tool_start', tool, ...metadata }
-    } else if (eventName === 'PostToolUse' && tool !== 'Task' && tool !== 'Agent' && asNonEmptyString(tool)) {
-      const { callId } = skillMetadata(tool, input.tool_input, input.tool_use_id)
-      event = { ts: Date.now(), event: 'tool_done', tool, ...(callId ? { callId } : {}) }
+      const metadata = tool === 'Skill' ? skillMetadata(tool, input.tool_input) : metadataOf('claude-code', tool, input.tool_input)
+      event = { ts: Date.now(), event: 'tool_start', tool, ...callMetadata(input.tool_use_id), ...metadata }
+    } else if ((eventName === 'PostToolUse' || eventName === 'PostToolUseFailure') && tool !== 'Task' && tool !== 'Agent' && asNonEmptyString(tool)) {
+      event = { ts: Date.now(), event: 'tool_done', tool, ...callMetadata(input.tool_use_id),
+        ...(eventName === 'PostToolUseFailure' ? { status: 'failed' } : {}),
+      }
     }
     return event ? writeEvent({ cli: 'claude-code', sessionId, cwd, event }) : false
   } catch {
@@ -316,9 +362,40 @@ export async function recordClaudePayload(payload) {
  * - 生命周期（session.status busy/idle）：busy → session_active（恢复活动），
  *   idle → session_end（回合结束/CLI 空闲）——没有它们，退出的会话会永远
  *   显示「运行中」；
- * - 技能确认：message.part.updated 只接受已完成的 skill 工具片段。
+ * - 工具结果：message.part.updated 用于明确的失败和技能加载确认。
  */
 const OPENCODE_MATERIALIZE_EVENTS = ['session.created', 'session.updated', 'message.updated']
+const assistantModels = new Map()
+
+function assistantKey(cwd, sessionId, messageId) {
+  return JSON.stringify([cwd, sessionId, messageId])
+}
+
+function rememberAssistant(cwd, sessionId, info) {
+  if (info?.role !== 'assistant' || !asNonEmptyString(info.id) || !asNonEmptyString(info.modelID)) return
+  const key = assistantKey(cwd, sessionId, info.id)
+  const model = asNonEmptyString(info.providerID) ? info.providerID + '/' + info.modelID : info.modelID
+  assistantModels.delete(key)
+  assistantModels.set(key, model.slice(0, 256))
+  if (assistantModels.size > 2048) assistantModels.delete(assistantModels.keys().next().value)
+}
+
+const tokenCount = (value) => Number.isSafeInteger(value) && value >= 0
+
+function stepUsage(part, cwd, sessionId, time) {
+  if (part.sessionID !== sessionId || !asNonEmptyString(part.id) || part.id.length > 256) return null
+  const usage = part.tokens
+  if (!usage || !tokenCount(usage.input) || !tokenCount(usage.output)) return null
+  const tokens = { input: usage.input, output: usage.output,
+    cacheRead: tokenCount(usage.cache?.read) ? usage.cache.read : 0,
+    cacheWrite: tokenCount(usage.cache?.write) ? usage.cache.write : 0,
+  }
+  if (tokenCount(usage.reasoning)) tokens.reasoning = usage.reasoning
+  if (tokenCount(usage.total) && usage.total > 0) tokens.total = usage.total
+  const ts = Number.isSafeInteger(time) && time > 0 && time <= 8.64e15 ? time : Date.now()
+  const model = assistantModels.get(assistantKey(cwd, sessionId, part.messageID)) ?? null
+  return { ts, event: 'token_usage', usageId: part.id, model, tokens }
+}
 
 export async function recordOpencode(payload) {
   try {
@@ -328,16 +405,26 @@ export async function recordOpencode(payload) {
       const type = asNonEmptyString(event && event.type)
       const properties = event && event.properties
       if (!type || !properties || typeof properties !== 'object') return false
-      const sessionId = asNonEmptyString(properties.sessionID)
+      const sessionId = asNonEmptyString(properties.sessionID) ??
+        (OPENCODE_MATERIALIZE_EVENTS.includes(type) ? asNonEmptyString(properties.info?.sessionID ?? (type === 'message.updated' ? undefined : properties.info?.id))
+          : type === 'message.part.updated' ? asNonEmptyString(properties.part?.sessionID) : null)
       if (!sessionId) return false
       const cwd = asNonEmptyString(payload.directory) || process.cwd()
       if (type === 'message.part.updated') {
         const part = properties.part
-        if (part?.type !== 'tool' || part.tool !== 'skill' || part.sessionID !== sessionId ||
-            part.state?.status !== 'completed' || !validSkillCallId(part.callID)) return false
+        if (part?.type === 'step-finish') {
+          const usage = stepUsage(part, cwd, sessionId, properties.time)
+          return usage ? writeEvent({ cli: 'opencode', sessionId, cwd, event: usage }) : false
+        }
+        if (part?.type !== 'tool' || !asNonEmptyString(part.tool) || part.sessionID !== sessionId ||
+            !validToolCallId(part.callID) || part.tool === 'task' || part.tool === 'subagent') return false
+        const status = part.state?.status === 'error' ? 'failed'
+          : part.tool === 'skill' && part.state?.status === 'completed' ? 'completed' : null
+        if (!status) return false
         return writeEvent({
           cli: 'opencode', sessionId, cwd,
-          event: { ts: Date.now(), event: 'tool_done', tool: 'skill', callId: part.callID, status: 'completed' },
+          event: { ts: Date.now(), event: 'tool_done', tool: part.tool, callId: part.callID,
+            ...exitMetadata(part.tool, part.state.metadata?.exit), status },
         })
       }
       if (type === 'session.status') {
@@ -365,6 +452,12 @@ export async function recordOpencode(payload) {
       const infoDirectory = info && asNonEmptyString(info.directory)
       const cwd2 = infoDirectory || cwd
       const infoCreated = info && info.time && Number.isFinite(info.time.created) ? info.time.created : Date.now()
+      if (type === 'message.updated' && (!info?.sessionID || info.sessionID === sessionId)) rememberAssistant(cwd, sessionId, info)
+      if (type !== 'message.updated' && info?.id === sessionId && typeof info.parentID === 'string' &&
+          info.parentID !== sessionId && /^[A-Za-z0-9_-]{1,256}$/.test(info.parentID)) {
+        return writeEvent({ cli: 'opencode', sessionId, cwd: cwd2,
+          event: { ts: infoCreated, event: 'session_parent', parentId: info.parentID } })
+      }
       return writeEvent({
         cli: 'opencode',
         sessionId,
@@ -386,10 +479,14 @@ export async function recordOpencode(payload) {
       if (!node) return false
       event = { ts: Date.now(), event: payload.phase === 'before' ? 'node_start' : 'node_done', node }
     } else if (payload.phase === 'before') {
-      const metadata = tool === 'skill' ? skillMetadata(tool, args, input.callID) : metadataOf('opencode', tool, args)
-      event = { ts: Date.now(), event: 'tool_start', tool, ...metadata }
+      const metadata = tool === 'skill' ? skillMetadata(tool, args) : metadataOf('opencode', tool, args)
+      event = { ts: Date.now(), event: 'tool_start', tool, ...callMetadata(input.callID), ...metadata }
     } else {
-      event = { ts: Date.now(), event: 'tool_done', tool }
+      const description = tool === 'bash' ? metadataOf('opencode', tool, args).description : undefined
+      event = { ts: Date.now(), event: 'tool_done', tool,
+        ...callMetadata(input.callID), ...exitMetadata(tool, output?.metadata?.exit),
+        ...(description ? { description } : {}),
+      }
     }
     return writeEvent({ cli: 'opencode', sessionId, cwd, event })
   } catch {

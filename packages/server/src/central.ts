@@ -3,10 +3,10 @@
  * 独立 SessionStore，会话 id 相同也不会跨项目串线。
  */
 import chokidar, { type FSWatcher } from 'chokidar'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { CLI_IDS, normalizeProjectRoot } from '@tyrese_guo_peng/recastflow-core'
-import type { CliId, SessionRun } from '@tyrese_guo_peng/recastflow-core'
+import type { CliId, SessionRun, TokenUsageEvent } from '@tyrese_guo_peng/recastflow-core'
 import { SessionStore } from './sessions.js'
 import { writeJsonAtomic } from './storage.js'
 
@@ -129,6 +129,46 @@ export class CentralProjectRegistry {
 
   getSession(projectId: string, sessionId: string): SessionRun | undefined {
     return this.entries.get(projectId)?.store.get(sessionId)
+  }
+
+  recordClaudeUsage(records: Array<{ sessionId: string; usage: TokenUsageEvent }>): number {
+    if (records.length === 0) return 0
+    this.refresh()
+    const pending = new Map<string, TokenUsageEvent[]>()
+    for (const { sessionId, usage } of records) {
+      const events = pending.get(sessionId)
+      if (events) events.push(usage)
+      else pending.set(sessionId, [usage])
+    }
+    let unmatched = 0
+    for (const [id, events] of pending) {
+      // The hook and OTLP exporter run independently. Load any recent session file
+      // directly so a batch does not depend on the filesystem watcher having fired.
+      const matches = [...this.entries.values()].flatMap(entry => {
+        const file = join(this.projectsRoot, entry.project.id, 'sessions', `${id}.jsonl`)
+        entry.store.ingestFile(file)
+        const run = entry.store.get(id)
+        return run?.cli === 'claude-code' && existsSync(file) ? [{ entry, file, run }] : []
+      })
+      if (matches.length !== 1 || matches[0]!.entry.project.paused) {
+        unmatched += events.length
+        continue
+      }
+      const { entry, file, run } = matches[0]!
+      const seen = new Set(run.events.flatMap(event => event.event === 'token_usage' ? [event.usageId] : []))
+      const lines: string[] = []
+      for (const event of events) {
+        if (seen.has(event.usageId)) continue
+        seen.add(event.usageId)
+        lines.push(JSON.stringify(event) + '\n')
+      }
+      if (lines.length) {
+        // Legacy logs may end with a complete record without a newline.
+        appendFileSync(file, '\n' + lines.join(''))
+        entry.store.ingestFile(file)
+      }
+    }
+    return unmatched
   }
 
   setPaused(projectId: string, paused: boolean): CentralProject | undefined {

@@ -116,6 +116,7 @@ type PlanDTO = {
  * SSE 流按需拉取，列表接口随会话数线性膨胀，绝不能全量下发）。
  */
 type SessionSummary = {
+  parentId?: string
   id: string
   pipeline: string
   cli: CliId | null
@@ -125,7 +126,7 @@ type SessionSummary = {
 
 /** SessionRun → 列表 DTO 裁剪：只保留列表/画布首屏所需字段。 */
 function toSessionSummary(r: SessionRun): SessionSummary {
-  return { id: r.id, pipeline: r.pipeline, cli: r.cli, startedAt: r.startedAt, nodeStates: r.nodeStates }
+  return { id: r.id, ...(r.parentId === undefined ? {} : { parentId: r.parentId }), pipeline: r.pipeline, cli: r.cli, startedAt: r.startedAt, nodeStates: r.nodeStates }
 }
 
 function contentRevision(yaml: string): string {

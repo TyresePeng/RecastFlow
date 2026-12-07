@@ -58,7 +58,7 @@ const issueTitle = computed(() => props.data.issues.join('\n'))
 <template>
   <div
     class="cf-node"
-    :class="stateClass"
+    :class="[stateClass, { 'session-card': status !== undefined }]"
     data-testid="cf-node"
     :data-node-type="node.type"
     :title="data.issues.length > 0 ? issueTitle : undefined"
@@ -66,10 +66,10 @@ const issueTitle = computed(() => props.data.issues.join('\n'))
     <Handle type="target" :position="Position.Left" />
     <div class="cf-node-head">
       <span class="cf-node-badge" :data-type="node.type">{{ node.type }}</span>
-      <span class="cf-node-id">{{ node.id }}</span>
+      <span class="cf-node-id" :title="status !== undefined ? node.id : undefined">{{ node.id }}</span>
       <span v-if="data.invalid" data-testid="cf-node-flag" class="cf-node-flag" aria-label="校验问题">!</span>
     </div>
-    <div v-if="summary !== ''" class="cf-node-summary">{{ summary }}</div>
+    <div v-if="summary !== ''" class="cf-node-summary" :title="status !== undefined ? summary : undefined">{{ summary }}</div>
     <Handle type="source" :position="Position.Right" />
   </div>
 </template>
@@ -158,6 +158,9 @@ const issueTitle = computed(() => props.data.issues.join('\n'))
 .cf-node-id {
   font-weight: 600;
 }
+.session-card { box-sizing: border-box; width: 224px; }
+.session-card .cf-node-badge { flex: none; }
+.session-card .cf-node-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-node-flag {
   margin-left: auto;
   width: 14px;

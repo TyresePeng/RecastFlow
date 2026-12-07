@@ -11,7 +11,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
-import { ApiError, createPipeline, getPipeline, listPipelines, listSessions, type PipelineDetail, type PipelineSummary, type SessionSummary } from '../lib/api'
+import { ApiError, createPipeline, getHealth, getPipeline, getTokenUsage, listPipelines, listProjects, listSessions, type PipelineDetail, type PipelineSummary, type SessionSummary } from '../lib/api'
 import { captureToPipeline } from '@tyrese_guo_peng/recastflow-core'
 import type { SessionRun } from '@tyrese_guo_peng/recastflow-core'
 import { useToast } from '../composables/useToast'
@@ -20,6 +20,9 @@ import Sessions from './Sessions.vue'
 vi.mock('../lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   listSessions: vi.fn(),
+  getHealth: vi.fn(),
+  getTokenUsage: vi.fn(),
+  listProjects: vi.fn(),
   listPipelines: vi.fn(),
   getPipeline: vi.fn(),
   createPipeline: vi.fn(),
@@ -335,6 +338,79 @@ async function openSession(wrapper: Awaited<ReturnType<typeof mountSessions>>, i
 }
 
 describe('Sessions', () => {
+  it('opens the Token tab from the list and keeps project identity on ranked sessions', async () => {
+    vi.mocked(getHealth).mockResolvedValue({ ok: true, pid: 1, version: 'test', scope: 'global' })
+    vi.mocked(listProjects).mockResolvedValue([{ id: 'main', path: '/main', name: 'Main', valid: true }])
+    vi.mocked(getTokenUsage).mockResolvedValue({
+      totals: { input: 562324, output: 4933, cacheRead: 999950, cacheWrite: 0, reasoning: null, total: 1280400, requests: 2 },
+      daily: [
+        { date: '2026-11-12', input: 562324, output: 4133, cacheRead: 998750, cacheWrite: 0, reasoning: null, total: 1278400, requests: 1 },
+        { date: '2026-11-13', input: 0, output: 800, cacheRead: 1200, cacheWrite: 0, reasoning: null, total: 2000, requests: 1 },
+        { date: '2026-11-14', input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: null, total: 0, requests: 0 },
+      ], models: ['provider/model'],
+      sessions: [
+        { id: 'shared', projectId: 'main', projectName: 'Main', cli: 'opencode', input: 562324, output: 4133, total: 1278400, requests: 1 },
+        { id: 'shared', projectId: 'beta', projectName: 'Beta', cli: 'claude-code', input: 0, output: 800, total: 2000, requests: 1 },
+        ...Array.from({ length: 4 }, (_, index) => ({ id: `rank-${index + 3}`, projectId: 'main', projectName: 'Main', cli: 'opencode', input: 0, output: 800, total: 2000, requests: 1 })),
+      ],
+    })
+    const wrapper = await mountSessionsAt('/sessions?status=running')
+    try {
+      expect(wrapper.find('[data-testid="session-row"]').exists()).toBe(true)
+      expect(getTokenUsage).not.toHaveBeenCalled()
+      await wrapper.get('[data-testid="session-tab-tokens"]').trigger('click')
+      await flushPromises()
+      const panel = wrapper.get('[aria-label="Token 消耗"]')
+      expect(wrapper.find('[data-testid="session-row"]').exists()).toBe(false)
+      expect(panel.text()).toContain('1.3M')
+      expect(panel.get('[title="1,280,400 Token"]').text()).toBe('1.3M')
+      expect(panel.get('[title="999,950 Token"]').text()).toBe('1M')
+      const rank = panel.get('[aria-label="会话用量排行"]')
+      expect(rank.get('thead').text()).toContain('未缓存输入')
+      expect(rank.findAll('tbody tr')[0]?.findAll('td').map(cell => cell.text())).toEqual(['1.3M', '562.3k', '4.1k'])
+      expect(rank.findAll('tbody tr')[1]?.findAll('td').map(cell => cell.text())).toEqual(['2k', '0', '800'])
+      expect(rank.findAll('tbody tr')).toHaveLength(5)
+      expect(rank.findAll('a').slice(0, 2).map(a => a.attributes('href'))).toEqual(['/sessions/shared?projectId=main', '/sessions/shared?projectId=beta'])
+      await rank.get('nav button:last-child').trigger('click')
+      expect(rank.findAll('tbody tr')).toHaveLength(1)
+      expect(rank.get('tbody tr').text()).toContain('rank-6')
+      expect(rank.get('tbody tr th').text()).toMatch(/^6/)
+      await rank.get('nav button:first-child').trigger('click')
+      const trend = panel.get('[aria-label="每日 Token 趋势"]')
+      const points = trend.findAll('button[data-date]')
+      expect(points.map(point => point.attributes('tabindex'))).toEqual(['-1', '0', '-1'])
+      await trend.get('button[aria-label="切换为输入与输出"]').trigger('click')
+      await points[0]!.trigger('click')
+      const dailyReadout = trend.get('[aria-live="polite"]')
+      const dailyValues = () => dailyReadout.findAll('dd').map(value => value.text())
+      expect(dailyValues()).toEqual(['1.3M', '562.3k', '4.1k', '998.8k', '0'])
+      expect(dailyReadout.get('[title="998,750 Token"]').text()).toBe('998.8k')
+      const exactToggle = panel.get('button.exact-toggle')
+      await exactToggle.trigger('click')
+      expect(dailyValues()).toEqual(['1,278,400', '562,324', '4,133', '998,750', '0'])
+      expect(panel.get('[title="1,280,400 Token"]').text()).toBe('1,280,400')
+      expect(rank.findAll('tbody tr')[0]?.get('td[title="4,133 Token"]').text()).toBe('4,133')
+      await exactToggle.trigger('click')
+      expect(dailyReadout.get('[title="4,133 Token"]').text()).toBe('4.1k')
+      expect(points[0]!.findAll('[data-series]').map(bar => bar.attributes('data-series'))).toEqual(['input', 'output'])
+      await trend.get('button[aria-label="切换为仅输出"]').trigger('click')
+      expect(points[0]!.findAll('[data-series]').map(bar => bar.attributes('data-series'))).toEqual(['output'])
+      await points[0]!.trigger('keydown', { key: 'End' })
+      expect(trend.get('[aria-live="polite"]').text()).toContain('暂无记录')
+      expect(points.map(point => point.attributes('tabindex'))).toEqual(['-1', '-1', '0'])
+      await panel.get('[aria-label="Token 统计时间"]').setValue('custom')
+      await panel.get('[aria-label="Token 开始日期"]').setValue('2026-11-12')
+      await panel.get('[aria-label="Token 结束日期"]').setValue('2026-11-12')
+      await panel.get('[aria-label="Token 统计模型"]').setValue('provider/model')
+      await panel.get('[aria-label="Token 统计项目"]').setValue('main')
+      expect(vi.mocked(getTokenUsage).mock.lastCall?.[0]).toMatchObject({ from: '2026-11-12', to: '2026-11-12', model: 'provider/model', projectId: 'main' })
+      await wrapper.get('[data-testid="session-tab-list"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-label="Token 消耗"]').exists()).toBe(false)
+      expect((wrapper.get('[data-testid="session-filter-status"]').element as HTMLSelectElement).value).toBe('running')
+    } finally { wrapper.unmount() }
+  })
+
   it('paginates filtered sessions and resets to page one on search', async () => {
     vi.mocked(listSessions).mockResolvedValue(Array.from({ length: 42 }, (_, i) => ({
       ...SUMMARIES[0]!, id: `page-session-${i}`, startedAt: T2 + i,
@@ -347,6 +423,21 @@ describe('Sessions', () => {
     expect(wrapper.findAll('[data-testid="session-row"]')).toHaveLength(1)
     expect(wrapper.get('[data-testid="session-row"]').text()).toContain('page-session-41')
     wrapper.unmount()
+  })
+
+  it('groups known child sessions by project and keeps missing parents accessible', async () => {
+    const root = { ...SUMMARIES[0]!, projectId: 'alpha' }
+    const child = { ...root, id: 'background-child', parentId: root.id }
+    const orphan = { ...child, projectId: 'beta' }
+    vi.mocked(listSessions).mockResolvedValue([root, child, orphan])
+    const wrapper = await mountSessions()
+    expect(wrapper.findAll('[data-testid="session-row"]')).toHaveLength(2)
+    await wrapper.get('[data-testid="session-children-toggle"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="session-row"]')).toHaveLength(3)
+    const link = wrapper.get('a[href="/sessions/background-child?projectId=alpha"]')
+    expect(link.text()).toContain('background-child')
+    await wrapper.get('[data-testid="session-filter-keyword"]').setValue('background-child')
+    expect(wrapper.findAll('[data-testid="session-row"]')).toHaveLength(3)
   })
 
   it('renders the list sorted by startedAt desc with cli badge and state summary', async () => {
@@ -453,9 +544,9 @@ describe('Sessions', () => {
     const rows = wrapper.findAll('[data-testid="timeline-row"]')
     expect(rows).toHaveLength(4)
     expect(rows[0]?.find('[data-testid="timeline-ts"]').text()).toMatch(/^\d{2}:\d{2}:\d{2}$/)
-    expect(rows[0]?.text()).toContain('session_start')
+    expect(rows[0]?.text()).toContain('会话开始')
     expect(rows[1]?.find('[data-testid="timeline-node"]').text()).toBe('a')
-    expect(rows[1]?.find('[data-testid="event-badge"]').text()).toBe('node_start')
+    expect(rows[1]?.find('[data-testid="event-badge"]').text()).toBe('节点开始')
     // 未展开时无原始 JSON
     expect(wrapper.find('[data-testid="event-json"]').exists()).toBe(false)
     await rows[1]?.trigger('click')
@@ -571,7 +662,7 @@ describe('Sessions', () => {
     await nodes[0]!.trigger('click')
     rows = wrapper.findAll('[data-testid="timeline-row"]')
     expect(rows).toHaveLength(4) // Read/Bash/Write 的 tool_start + Read 的 tool_done
-    expect(rows[0]?.find('[data-testid="event-badge"]').text()).toBe('tool_start')
+    expect(rows[0]?.find('[data-testid="event-badge"]').text()).toBe('开始')
     expect(wrapper.find('[data-testid="timeline-filter"]').text()).toContain('main')
     // 再次点击 main → 清除过滤，全量时间线恢复
     await nodes[0]!.trigger('click')
@@ -653,9 +744,9 @@ describe('Sessions', () => {
     expect(readStart.find('[data-testid="event-badge"]').attributes('data-kind')).toBe('tool_start')
     expect(readStart.find('[data-testid="event-badge"]').attributes('data-tool-kind')).toBe('file')
     expect(readStart.find('[data-testid="timeline-meta"]').text()).toContain('src/a.ts')
-    // tool 事件无 node → '-'（既有 eventNode 行为）
-    expect(readStart.find('[data-testid="timeline-node"]').text()).toBe('-')
-    // tool_done：只有工具名，无摘要行
+    // 工具事件主行显示动作名称。
+    expect(readStart.find('[data-testid="timeline-node"]').text()).toBe('读取文件')
+    // tool_done：显示结束与动作，无参数摘要。
     const readDone = rows[2]!
     expect(readDone.find('[data-testid="event-badge"]').attributes('data-tool-kind')).toBe('file')
     expect(readDone.find('[data-testid="timeline-meta"]').exists()).toBe(false)
@@ -666,6 +757,65 @@ describe('Sessions', () => {
     // 非 tool 事件不受影响
     expect(rows[0]!.find('[data-testid="event-badge"]').attributes('data-tool-kind')).toBeUndefined()
     expect(rows[4]!.find('[data-testid="timeline-meta"]').exists()).toBe(false)
+  })
+
+  it('shows shell purpose or a legacy preview with the recorded command in details', async () => {
+    vi.mocked(listSessions).mockResolvedValue([OBSERVE_SUMMARY])
+    vi.mocked(listPipelines).mockResolvedValue([])
+    const wrapper = await mountSessions()
+    const command = `node -e "${'x'.repeat(191)}`
+    await openSession(wrapper, 'obs-1', {
+      ...OBSERVE_RUN,
+      events: [
+        ...OBSERVE_RUN.events,
+        { ts: T2 + 700, event: 'tool_start', tool: 'bash', command, description: '检查目录来源' },
+        { ts: T2 + 800, event: 'tool_start', tool: 'bash', command },
+      ],
+    })
+    const rows = wrapper.findAll('[data-testid="timeline-row"]')
+    const described = rows.at(-2)!
+    const legacy = rows.at(-1)!
+    expect(described.text()).toContain('检查目录来源')
+    expect(described.text()).not.toContain('node -e')
+    expect(legacy.text()).toContain('执行命令')
+    expect(legacy.text()).toContain('node -e')
+    expect(legacy.text()).not.toContain(command)
+    expect(wrapper.get('[data-testid="now-doing"]').text()).toContain('执行命令')
+    await legacy.trigger('keydown', { key: ' ' })
+    expect(JSON.parse(legacy.get('[data-testid="event-json"]').text()).command).toBe(command)
+  })
+
+  it('keeps parallel tool results on their own row and leaves unpaired legacy records visible', async () => {
+    vi.mocked(listSessions).mockResolvedValue([{ ...OBSERVE_SUMMARY, projectRoot: 'D:\\code\\RecastFlow' }])
+    vi.mocked(listPipelines).mockResolvedValue([])
+    const wrapper = await mountSessions()
+    await openSession(wrapper, 'obs-1', {
+      ...OBSERVE_RUN, cli: 'opencode', events: [
+        { ts: T2, event: 'session_start', cli: 'opencode', pipeline: '' },
+        { ts: T2 + 1, event: 'tool_start', tool: 'read', callId: 'read-a', path: 'D:\\code\\RecastFlow\\src\\a.ts' },
+        { ts: T2 + 2, event: 'tool_start', tool: 'read', callId: 'read-b', path: 'D:\\code\\RecastFlow\\src\\b.ts' },
+        { ts: T2 + 3, event: 'tool_done', tool: 'read', callId: 'read-b' },
+        { ts: T2 + 4, event: 'tool_done', tool: 'read', callId: 'read-a', status: 'failed' },
+        { ts: T2 + 5, event: 'tool_done', tool: 'read' },
+        { ts: T2 + 6, event: 'tool_start', tool: 'bash', callId: 'shell', command: 'pnpm test' },
+        { ts: T2 + 1210, event: 'tool_done', tool: 'bash', callId: 'shell', status: 'failed', exitCode: 1 },
+        { ts: T2 + 1211, event: 'session_end', status: 'done' },
+      ],
+    })
+    const rows = wrapper.findAll('[data-testid="timeline-row"]')
+    expect(rows).toHaveLength(6)
+    expect(rows[1]!.text()).toContain('失败')
+    expect(rows[1]!.text()).toContain('src/a.ts')
+    expect(rows[1]!.text()).not.toContain('RecastFlow')
+    expect(rows[2]!.text()).toContain('已结束')
+    expect(rows[2]!.text()).toContain('src/b.ts')
+    expect(rows[3]!.text()).toContain('结束')
+    expect(rows[4]!.text()).toContain('退出码 1')
+    expect(rows[4]!.text()).toContain('1.2 秒')
+    expect(rows[5]!.text()).toContain('本轮结束')
+    await rows[1]!.trigger('click')
+    expect(rows[1]!.get('[data-testid="event-json"]').text()).toContain('read-a')
+    expect(rows[1]!.get('[data-testid="event-result-json"]').text()).toContain('failed')
   })
 
   it('collects touched files from tool_start paths, refreshed by SSE frames', async () => {
@@ -703,7 +853,7 @@ describe('Sessions', () => {
     // 最新事件是 tool_start Write → 进行中
     const doing = wrapper.find('[data-testid="now-doing"]')
     expect(doing.text()).toContain('正在做什么')
-    expect(doing.text()).toContain('Write')
+    expect(doing.text()).toContain('写入文件')
     expect(doing.text()).toContain('src/b.ts')
     // SSE 帧：Write 结束 → 空闲态
     const es = MockEventSource.instances.at(-1)
@@ -724,13 +874,20 @@ describe('Sessions', () => {
     })
     await flushPromises()
     const doing2 = wrapper.find('[data-testid="now-doing"]').text()
-    expect(doing2).toContain('Bash')
+    expect(doing2).toContain('执行命令')
     expect(doing2).toContain('pnpm lint')
   })
 
   it('truncates the timeline to the most recent 200 events with a show-all toggle', async () => {
     const wrapper = await mountSessions()
-    await openSession(wrapper, 'run-2', BIG_RUN2)
+    await openSession(wrapper, 'run-2', {
+      ...BIG_RUN2,
+      events: [...BIG_RUN2.events, {
+        ts: T2 + 99_000, event: 'token_usage', usageId: 'step-1', model: 'provider/model',
+        tokens: { input: 10, output: 5, cacheRead: 20, cacheWrite: 0 },
+      }],
+    })
+    expect(wrapper.get('[data-testid="session-token-usage"]').text()).toContain('35 Token')
     // 默认只渲染最近 200 条（客户端截断，数据源仍全量）
     expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(200)
     // 窗口对齐最新：末行是最后一条事件
@@ -743,7 +900,7 @@ describe('Sessions', () => {
     await wrapper.find('[data-testid="timeline-show-all"]').trigger('click')
     const all = wrapper.findAll('[data-testid="timeline-row"]')
     expect(all).toHaveLength(250)
-    expect(all[0]?.text()).toContain('session_start')
+    expect(all[0]?.text()).toContain('会话开始')
     expect(wrapper.find('[data-testid="timeline-truncated"]').exists()).toBe(false)
   })
 

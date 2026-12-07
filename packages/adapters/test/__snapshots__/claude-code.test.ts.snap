@@ -73,36 +73,45 @@ At every human gate, stop and wait for the user. Do not skip gates.",
 // - Node events: SubagentStart/SubagentStop (preferred) + PreToolUse on Task|Agent
 //   as fallback for older CLIs without Subagent* events.
 // - Tool events (Plan 6 observatory): PreToolUse/PostToolUse on ALL tools emit
-//   tool_start/tool_done. Metadata is deliberately minimal (privacy boundary):
-//   file-class tools report only the target path, Bash reports the command
-//   truncated to 200 chars, everything else reports just the tool name. Conversation
-//   and file CONTENT never enter the system.
+//   tool_start/tool_done with the call ID and bounded file, shell or search metadata.
 // - Spawn tools (Task/Agent) never emit tool events: their lifecycle is owned by
 //   node_start/node_done (and both fire on the same PreToolUse) — a tool event
 //   would double-record on the timeline.
-// - tool_done carries no ok/fail flag: the PostToolUse payload has no reliable
-//   status signal; recording a guess would corrupt the log. Known limitation.
+// - PostToolUseFailure records an explicit failure without the error text.
 // Real-machine verification is still pending (docs/superpowers/spikes/2026-11-18-hooks-spike.md).
 // Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
-// Privacy boundary: command metadata is a summary, never the full transcript.
+// Shell metadata is limited to a command preview and a short description.
 const COMMAND_LIMIT = 200
+const DESCRIPTION_LIMIT = 160
 // File-class tools carry the target path under one of these keys (varies across CLI versions).
 const FILE_PATH_KEYS = ['file_path', 'notebook_path']
 
-// Extract path/command metadata for a tool_start event. File-class path wins over
-// command (the two key sets never co-occur in practice); anything else reports no metadata.
+// Extract a file path or a bounded shell command and its tool-supplied description.
 const metadataOf = (toolName, toolInput) => {
   if (!toolInput || typeof toolInput !== 'object') return {}
+  if (toolName === 'Grep' || toolName === 'Glob') {
+    const { pattern, path } = toolInput
+    return {
+      ...(typeof pattern === 'string' && pattern.length > 0 ? { pattern: pattern.slice(0, COMMAND_LIMIT) } : {}),
+      ...(typeof path === 'string' && path.length > 0 ? { scope: path.slice(0, 4096) } : {}),
+    }
+  }
   for (const key of FILE_PATH_KEYS) {
     const value = toolInput[key]
     if (typeof value === 'string' && value.length > 0) return { path: value }
   }
   if (toolName === 'Bash') {
-    const value = toolInput.command
-    if (typeof value === 'string' && value.length > 0) return { command: value.slice(0, COMMAND_LIMIT) }
+    const { command, description: rawDescription } = toolInput
+    const description = typeof rawDescription === 'string'
+      ? rawDescription.trim().slice(0, DESCRIPTION_LIMIT).trimEnd()
+      : ''
+    return {
+      ...(typeof command === 'string' && command.length > 0 ? { command: command.slice(0, COMMAND_LIMIT) } : {}),
+      ...(description ? { description } : {}),
+    }
   }
   return {}
 }
@@ -134,6 +143,8 @@ process.stdin.on('end', async () => {
     if (!sessionId) process.exit(0)
     const eventName = input.hook_event_name
     const tool = input.tool_name
+    const callId = input.tool_use_id
+    const call = typeof callId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(callId) ? { callId } : {}
     let kind = null
     let node = null
     let toolEvent = null
@@ -150,10 +161,11 @@ process.stdin.on('end', async () => {
       kind = 'node_start'
       node = asNode(input.tool_input ? input.tool_input.subagent_type : null)
     } else if (eventName === 'PreToolUse' && typeof tool === 'string' && tool.length > 0) {
-      toolEvent = { ts: Date.now(), event: 'tool_start', tool: tool, ...metadataOf(tool, input.tool_input) }
-    } else if (eventName === 'PostToolUse' && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
-      // tool name only: no ok/fail is derivable from the PostToolUse payload (see header).
-      toolEvent = { ts: Date.now(), event: 'tool_done', tool: tool }
+      toolEvent = { ts: Date.now(), event: 'tool_start', tool, ...call, ...metadataOf(tool, input.tool_input) }
+    } else if ((eventName === 'PostToolUse' || eventName === 'PostToolUseFailure') && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
+      toolEvent = { ts: Date.now(), event: 'tool_done', tool, ...call,
+        ...(eventName === 'PostToolUseFailure' ? { status: 'failed' } : {}),
+      }
     }
     if (toolEvent) {
       await writeEvent(sessionId, toolEvent)
@@ -182,6 +194,16 @@ process.stdin.on('end', async () => {
       }
     ],
     "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
       {
         "hooks": [
           {
@@ -270,36 +292,45 @@ docs/recastflow/mixed-demo/<node-id>.md. Read upstream artifacts before each ste
 // - Node events: SubagentStart/SubagentStop (preferred) + PreToolUse on Task|Agent
 //   as fallback for older CLIs without Subagent* events.
 // - Tool events (Plan 6 observatory): PreToolUse/PostToolUse on ALL tools emit
-//   tool_start/tool_done. Metadata is deliberately minimal (privacy boundary):
-//   file-class tools report only the target path, Bash reports the command
-//   truncated to 200 chars, everything else reports just the tool name. Conversation
-//   and file CONTENT never enter the system.
+//   tool_start/tool_done with the call ID and bounded file, shell or search metadata.
 // - Spawn tools (Task/Agent) never emit tool events: their lifecycle is owned by
 //   node_start/node_done (and both fire on the same PreToolUse) — a tool event
 //   would double-record on the timeline.
-// - tool_done carries no ok/fail flag: the PostToolUse payload has no reliable
-//   status signal; recording a guess would corrupt the log. Known limitation.
+// - PostToolUseFailure records an explicit failure without the error text.
 // Real-machine verification is still pending (docs/superpowers/spikes/2026-11-18-hooks-spike.md).
 // Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
-// Privacy boundary: command metadata is a summary, never the full transcript.
+// Shell metadata is limited to a command preview and a short description.
 const COMMAND_LIMIT = 200
+const DESCRIPTION_LIMIT = 160
 // File-class tools carry the target path under one of these keys (varies across CLI versions).
 const FILE_PATH_KEYS = ['file_path', 'notebook_path']
 
-// Extract path/command metadata for a tool_start event. File-class path wins over
-// command (the two key sets never co-occur in practice); anything else reports no metadata.
+// Extract a file path or a bounded shell command and its tool-supplied description.
 const metadataOf = (toolName, toolInput) => {
   if (!toolInput || typeof toolInput !== 'object') return {}
+  if (toolName === 'Grep' || toolName === 'Glob') {
+    const { pattern, path } = toolInput
+    return {
+      ...(typeof pattern === 'string' && pattern.length > 0 ? { pattern: pattern.slice(0, COMMAND_LIMIT) } : {}),
+      ...(typeof path === 'string' && path.length > 0 ? { scope: path.slice(0, 4096) } : {}),
+    }
+  }
   for (const key of FILE_PATH_KEYS) {
     const value = toolInput[key]
     if (typeof value === 'string' && value.length > 0) return { path: value }
   }
   if (toolName === 'Bash') {
-    const value = toolInput.command
-    if (typeof value === 'string' && value.length > 0) return { command: value.slice(0, COMMAND_LIMIT) }
+    const { command, description: rawDescription } = toolInput
+    const description = typeof rawDescription === 'string'
+      ? rawDescription.trim().slice(0, DESCRIPTION_LIMIT).trimEnd()
+      : ''
+    return {
+      ...(typeof command === 'string' && command.length > 0 ? { command: command.slice(0, COMMAND_LIMIT) } : {}),
+      ...(description ? { description } : {}),
+    }
   }
   return {}
 }
@@ -331,6 +362,8 @@ process.stdin.on('end', async () => {
     if (!sessionId) process.exit(0)
     const eventName = input.hook_event_name
     const tool = input.tool_name
+    const callId = input.tool_use_id
+    const call = typeof callId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(callId) ? { callId } : {}
     let kind = null
     let node = null
     let toolEvent = null
@@ -347,10 +380,11 @@ process.stdin.on('end', async () => {
       kind = 'node_start'
       node = asNode(input.tool_input ? input.tool_input.subagent_type : null)
     } else if (eventName === 'PreToolUse' && typeof tool === 'string' && tool.length > 0) {
-      toolEvent = { ts: Date.now(), event: 'tool_start', tool: tool, ...metadataOf(tool, input.tool_input) }
-    } else if (eventName === 'PostToolUse' && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
-      // tool name only: no ok/fail is derivable from the PostToolUse payload (see header).
-      toolEvent = { ts: Date.now(), event: 'tool_done', tool: tool }
+      toolEvent = { ts: Date.now(), event: 'tool_start', tool, ...call, ...metadataOf(tool, input.tool_input) }
+    } else if ((eventName === 'PostToolUse' || eventName === 'PostToolUseFailure') && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
+      toolEvent = { ts: Date.now(), event: 'tool_done', tool, ...call,
+        ...(eventName === 'PostToolUseFailure' ? { status: 'failed' } : {}),
+      }
     }
     if (toolEvent) {
       await writeEvent(sessionId, toolEvent)
@@ -379,6 +413,16 @@ process.stdin.on('end', async () => {
       }
     ],
     "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
       {
         "hooks": [
           {

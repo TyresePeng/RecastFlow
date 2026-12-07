@@ -180,13 +180,13 @@ describe('parseSessionFile', () => {
     const command = 'n'.repeat(200)
     const text = [
       JSON.stringify({ ts: 1, event: 'session_start', pipeline: '', cli: 'opencode' }),
-      JSON.stringify({ ts: 2, event: 'tool_start', tool: 'Write', path: 'a.ts', command }),
-      JSON.stringify({ ts: 3, event: 'tool_done', tool: 'Write' }),
+      JSON.stringify({ ts: 2, event: 'tool_start', tool: 'Bash', command, description: 'Check the directory' }),
+      JSON.stringify({ ts: 3, event: 'tool_done', tool: 'Bash' }),
     ].join('\n')
     const events = parseSessionFile(text)
     expect(events.length).toBe(3)
     expect(events[1]).toEqual({
-      ts: 2, event: 'tool_start', tool: 'Write', path: 'a.ts', command,
+      ts: 2, event: 'tool_start', tool: 'Bash', command, description: 'Check the directory',
     })
   })
 })

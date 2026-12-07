@@ -189,6 +189,57 @@ describe('global binding', () => {
 })
 
 describe('global recorder', () => {
+  it('captures only OpenCode step usage and attaches the assistant model', () => {
+    const paths = bind()
+    const source = `const { recordOpencode } = await import(${JSON.stringify(pathToFileURL(paths.recorder).href)});
+      const sessionID = 'oc-tokens'; const directory = ${JSON.stringify(project)};
+      const send = (type, properties) => recordOpencode({ phase: 'event', directory, input: { event: { type, properties } } });
+      await send('message.updated', { info: { id: 'msg-1', sessionID, role: 'assistant', providerID: 'local', modelID: 'test' } });
+      await send('message.part.updated', { part: { type: 'step-finish', id: 'part-1', sessionID, messageID: 'msg-1',
+        tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 4 } }, snapshot: 'private' } });`;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+      cwd: project, encoding: 'utf8', env: { ...process.env, CAESARFLOW_HOME: dataRoot, CAESARFLOW_DISABLE_SERVICE: '1' },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    expect(existsSync(eventFile('oc-tokens'))).toBe(true)
+    const events = readEvents(eventFile('oc-tokens'))
+    expect(events[1]).toMatchObject({ event: 'token_usage', usageId: 'part-1', model: 'local/test',
+      tokens: { input: 10, output: 5, reasoning: 2, cacheRead: 3, cacheWrite: 4 } })
+    expect(JSON.stringify(events)).not.toContain('private')
+  })
+  it('records Claude search parameters and correlates explicit failures without storing tool responses', () => {
+    const paths = bind()
+    const payload = { session_id: 'session-1', tool_name: 'Grep', tool_use_id: 'call-search', tool_input: { pattern: 'venusupdate', path: 'src', content: 'private-body' } }
+    expect(runClaude(paths, { ...payload, hook_event_name: 'PreToolUse' }).status).toBe(0)
+    expect(runClaude(paths, { ...payload, hook_event_name: 'PostToolUseFailure', error: 'private-error' }).status).toBe(0)
+    const events = readEvents()
+    expect(events[1]).toMatchObject({ event: 'tool_start', callId: 'call-search', pattern: 'venusupdate', scope: 'src' })
+    expect(events[2]).toMatchObject({ event: 'tool_done', callId: 'call-search', status: 'failed' })
+    expect(JSON.stringify(events)).not.toContain('private-')
+  })
+
+  it('correlates OpenCode shell calls and keeps only structured result metadata', () => {
+    const paths = bind()
+    const source = `const { recordOpencode } = await import(${JSON.stringify(pathToFileURL(paths.recorder).href)});
+      const directory = ${JSON.stringify(project)};
+      const input = { sessionID: 'oc-shell', tool: 'bash', callID: 'shell-1' };
+      await recordOpencode({ phase: 'before', directory, input, output: { args: { command: 'echo test' } } });
+      await recordOpencode({ phase: 'after', directory, input, output: { output: 'private-stdout', metadata: { exit: 2 } } });
+      await recordOpencode({ phase: 'event', directory, input: { event: { type: 'message.part.updated', properties: {
+        sessionID: 'oc-shell', part: { type: 'tool', sessionID: 'oc-shell', tool: 'read', callID: 'read-2',
+          state: { status: 'error', error: 'private-error' } },
+      } } } });`
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+      cwd: project, encoding: 'utf8', env: { ...process.env, CAESARFLOW_HOME: dataRoot, CAESARFLOW_DISABLE_SERVICE: '1' },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    const events = readEvents(eventFile('oc-shell'))
+    expect(events[1]).toMatchObject({ event: 'tool_start', callId: 'shell-1' })
+    expect(events[2]).toMatchObject({ event: 'tool_done', callId: 'shell-1', status: 'failed', exitCode: 2 })
+    expect(events[3]).toMatchObject({ event: 'tool_done', callId: 'read-2', status: 'failed' })
+    expect(JSON.stringify(events)).not.toContain('private-')
+  })
+
   it('records an explicit Claude skill invocation without its arguments', () => {
     const paths = bind()
     const payload = { session_id: 'session-1', tool_name: 'Skill', tool_use_id: 'toolu_123', tool_input: { skill: 'plugin:review', args: 'private' } }
@@ -207,12 +258,12 @@ describe('global recorder', () => {
     mkdirSync(nested, { recursive: true })
     const result = runClaude(paths, {
       session_id: 'session-1', cwd: nested, hook_event_name: 'PreToolUse',
-      tool_name: 'Bash', tool_input: { command: 'x'.repeat(300) },
+      tool_name: 'Bash', tool_input: { command: 'x'.repeat(300), description: '  检查目录来源  ' },
     }, nested)
     expect(result.status, result.stderr).toBe(0)
     const events = readEvents()
     expect(events[0]).toMatchObject({ event: 'session_start', pipeline: '', cli: 'claude-code' })
-    expect(events[1]).toMatchObject({ event: 'tool_start', tool: 'Bash' })
+    expect(events[1]).toMatchObject({ event: 'tool_start', tool: 'Bash', description: '检查目录来源' })
     expect(events[1].command).toHaveLength(200)
     expect(existsSync(join(project, '.caesarflow'))).toBe(false)
     const metadata = JSON.parse(readFileSync(join(dataRoot, 'projects', projectIdForRoot(realpathSync(project)), 'project.json'), 'utf8')) as { root: string }
@@ -223,7 +274,7 @@ describe('global recorder', () => {
     const paths = bind()
     const source = `const m = await import(${JSON.stringify(pathToFileURL(paths.recorder).href)});\n` +
       `const ok = await m.recordOpencode({ phase: 'before', directory: ${JSON.stringify(project)}, ` +
-      "input: { sessionID: 'oc-1', tool: 'bash' }, output: { args: { command: 'echo ok' } } });\n" +
+      "input: { sessionID: 'oc-1', tool: 'bash' }, output: { args: { command: 'echo ok', description: 'Check the directory' } } });\n" +
       'if (!ok) process.exit(2);\n' +
       `if (!await m.recordOpencode({ phase: 'before', directory: ${JSON.stringify(project)}, ` +
       "input: { sessionID: 'oc-1', tool: 'skill', callID: 'call-oc' }, output: { args: { name: 'review' } } })) process.exit(3)"
@@ -235,7 +286,7 @@ describe('global recorder', () => {
     expect(result.status, result.stderr).toBe(0)
     const events = readEvents(eventFile('oc-1'))
     expect(events[0]).toMatchObject({ event: 'session_start', cli: 'opencode', pipeline: '' })
-    expect(events[1]).toMatchObject({ event: 'tool_start', tool: 'bash', command: 'echo ok' })
+    expect(events[1]).toMatchObject({ event: 'tool_start', tool: 'bash', command: 'echo ok', description: 'Check the directory' })
     expect(events[2]).toMatchObject({ event: 'tool_start', tool: 'skill', skill: 'review', callId: 'call-oc' })
   })
 
@@ -264,6 +315,22 @@ describe('global recorder', () => {
     expect(events[0]).toMatchObject({ event: 'session_start', cli: 'opencode', pipeline: '' })
     expect(events[0].ts).toBe(1700000000000)
     expect(events[1]).toMatchObject({ event: 'tool_start', tool: 'bash' })
+  })
+
+  it('records the OpenCode parent even when session metadata follows a tool event', () => {
+    const paths = bind()
+    const source = `const m = await import(${JSON.stringify(pathToFileURL(paths.recorder).href)});
+      const directory = ${JSON.stringify(project)};
+      await m.recordOpencode({ phase: 'before', directory, input: { sessionID: 'oc-child', tool: 'bash' } });
+      for (const type of ['session.created', 'session.updated']) await m.recordOpencode({ phase: 'event', directory,
+        input: { event: { type, properties: { info: { id: 'oc-child', parentID: 'oc-root', time: { created: 1700000000000 } } } } } });`;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+      cwd: project, encoding: 'utf8', env: { ...process.env, CAESARFLOW_HOME: dataRoot, CAESARFLOW_DISABLE_SERVICE: '1' },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    expect(readEvents(eventFile('oc-child')).filter(e => e.event === 'session_parent')).toEqual([
+      { ts: 1700000000000, event: 'session_parent', parentId: 'oc-root' },
+    ])
   })
 
   it('records only explicit opencode skill completion evidence without retaining payloads', () => {
@@ -297,7 +364,7 @@ describe('global recorder', () => {
     })
     expect(result.status, result.stderr).toBe(0)
     const events = readEvents(eventFile('oc-skill'))
-    expect(events.filter(event => event.event === 'tool_done' && event.callId !== undefined)).toEqual([
+    expect(events.filter(event => event.event === 'tool_done' && event.status === 'completed')).toEqual([
       { ts: expect.any(Number), event: 'tool_done', tool: 'skill', callId: 'call-ok', status: 'completed' },
     ])
     expect(existsSync(eventFile('other-session'))).toBe(false)

@@ -16,7 +16,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import SkillUsagePanel from '../components/SkillUsagePanel.vue'
-import { ApiError, listPipelines, listProjects, type PipelineSummary, type ProjectSummary } from '../lib/api'
+import { ApiError, getHealth, listPipelines, listProjects, type PipelineSummary, type ProjectSummary } from '../lib/api'
 import { listStatus } from '../lib/status'
 import { useSessionsList } from '../composables/useSessionsList'
 import { useClock } from '../composables/useClock'
@@ -30,6 +30,7 @@ const loadError = ref<string | null>(null)
 
 const projects = ref<ProjectSummary[]>([])
 const pipelines = ref<PipelineSummary[]>([])
+const globalScope = ref(false)
 const pipelineLoadFailed = ref(false)
 const projectCount = computed(() => new Set([...projects.value.map(p => p.id), ...sessions.value.flatMap(s => s.projectId === undefined ? [] : [s.projectId])]).size)
 
@@ -55,24 +56,30 @@ async function loadOverview(): Promise<void> {
   }
 }
 onMounted(loadOverview)
+onMounted(async () => {
+  try { globalScope.value = (await getHealth())?.scope === 'global' } catch { /* overview remains available */ }
+})
 const overviewError = computed(() => loadError.value ?? (error.value === null ? null : describe(error.value)))
 
 // —— 派生计数 ——
-const running = computed(() => sessions.value.filter(s => listStatus(s) === 'running').length)
-const blockedCount = computed(() => sessions.value.filter(s => listStatus(s) === 'blocked').length)
-const failedCount = computed(() => sessions.value.filter(s => listStatus(s) === 'failed').length)
+const mainSessions = computed(() => sessions.value.filter(s => s.parentId === undefined))
+const running = computed(() => mainSessions.value.filter(s => listStatus(s) === 'running').length)
+const blockedCount = computed(() => mainSessions.value.filter(s => listStatus(s) === 'blocked').length)
+const failedCount = computed(() => mainSessions.value.filter(s => listStatus(s) === 'failed').length)
 
 /** 今日会话数：startedAt ≥ 本地零点（未开始的 null 沉底不计）。 */
 const todaySessions = computed(() => {
   const midnight = new Date(now.value)
   midnight.setHours(0, 0, 0, 0)
-  return sessions.value.filter(s => s.startedAt !== null && s.startedAt >= midnight.getTime()).length
+  const tomorrow = new Date(midnight)
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  return mainSessions.value.filter(s => s.startedAt !== null && s.startedAt >= midnight.getTime() && s.startedAt < tomorrow.getTime()).length
 })
 
 /** CLI 分布：cli → 会话数（null 计入 未知）。 */
 const cliDistribution = computed(() => {
   const map = new Map<string, number>()
-  for (const s of sessions.value) {
+  for (const s of mainSessions.value) {
     const key = s.cli ?? '未知'
     map.set(key, (map.get(key) ?? 0) + 1)
   }
@@ -83,7 +90,7 @@ const validPipelineCount = computed(() => pipelines.value.filter(p => p.valid).l
 
 /** 最近会话：startedAt 降序取前 8。 */
 const recentSessions = computed(() =>
-  [...sessions.value].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)).slice(0, 8),
+  [...mainSessions.value].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)).slice(0, 8),
 )
 
 function formatDateTime(ts: number | null): string {
@@ -104,7 +111,7 @@ const needsOnboarding = computed(() => sessions.value.length === 0)
         <circle cx="247" cy="126" r="4" /><circle cx="325" cy="78" r="7" /><circle cx="347" cy="126" r="4" />
       </svg>
       <div><p class="cf-eyebrow">工作台</p><h1>运行概览</h1><p>关注正在进行的工作，快速找到需要处理的会话。</p></div>
-      <div class="cf-actions"><span data-testid="overview-live" class="stream">{{ live ? '● 实时更新' : '○ 非实时' }}</span><RouterLink class="cf-button cf-button--primary" to="/pipelines?new=1">＋ 新建流水线</RouterLink></div>
+      <div class="cf-actions"><span data-testid="overview-live" class="stream">{{ live ? '● 实时更新' : '○ 非实时' }}</span><RouterLink v-if="globalScope" data-testid="overview-token-link" class="cf-button" to="/sessions?tab=tokens">查看 Token 消耗</RouterLink><RouterLink class="cf-button cf-button--primary" to="/pipelines?new=1">＋ 新建流水线</RouterLink></div>
     </header>
     <div v-if="overviewError !== null" data-testid="overview-load-error" class="error-bar cf-list-meta" role="alert"><span>{{ overviewError }}</span><a class="cf-button" href="/">重新加载</a></div>
 
@@ -136,7 +143,7 @@ const needsOnboarding = computed(() => sessions.value.length === 0)
         </RouterLink>
         <RouterLink class="card metric" to="/sessions?window=today">
           <p class="card-num" data-testid="overview-today">{{ todaySessions }}</p>
-          <p class="card-label">今日会话</p>
+          <p class="card-label">今日新开主会话</p>
         </RouterLink>
         <div class="card">
           <p class="card-num" data-testid="overview-pipelines">{{ validPipelineCount }}</p>

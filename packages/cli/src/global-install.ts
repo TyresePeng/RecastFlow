@@ -17,7 +17,7 @@ import {
 } from './global-runtime.js'
 import { CLI_VERSION } from './version.js'
 
-const HOOK_EVENTS = ['SessionStart', 'SessionEnd', 'PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop'] as const
+const HOOK_EVENTS = ['SessionStart', 'SessionEnd', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop'] as const
 export const LAUNCH_AGENT_LABEL = 'com.caesarflow.service'
 export const WIN_AUTOSTART_FILENAME = 'caesarflow-service.vbs'
 

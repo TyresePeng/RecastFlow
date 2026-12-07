@@ -2,6 +2,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { summarizeSkillUsage } from './skill-usage.js'
+import { readClaudeOtlp, summarizeTokenUsage, usageRange } from './token-usage.js'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -67,9 +68,11 @@ type RequestWithProject = {
 }
 
 type SessionSummary = {
+  parentId?: string
   id: string
   projectId: string
   projectName: string
+  projectRoot: string
   pipeline: string
   cli: CliId | null
   startedAt: number | null
@@ -173,8 +176,10 @@ function toSessionSummary(match: ProjectSession): SessionSummary {
   const { project, run } = match
   return {
     id: run.id,
+    ...(run.parentId === undefined ? {} : { parentId: run.parentId }),
     projectId: project.id,
     projectName: project.name,
+    projectRoot: project.root,
     pipeline: run.pipeline,
     cli: run.cli,
     startedAt: run.startedAt,
@@ -1005,6 +1010,21 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
   })
 
   app.get('/api/sessions', async () => registry.listSessions().map(toSessionSummary))
+
+  app.get<{ Querystring: { days?: string; from?: string; to?: string; projectId?: string; cli?: string; model?: string } }>('/api/token-usage', async req => {
+    const { projectId, cli, model } = req.query
+    const range = usageRange(req.query)
+    if (!range) throw new HttpError(400, 'use 7 or 30 days, or an inclusive UTC date range of up to 366 days')
+    if (cli !== undefined && cli !== 'claude-code' && cli !== 'opencode') throw new HttpError(400, 'unknown CLI')
+    if (projectId !== undefined && (typeof projectId !== 'string' || !PROJECT_ID_PATTERN.test(projectId))) throw new HttpError(400, 'invalid project id')
+    if (model !== undefined && (typeof model !== 'string' || !model || model.length > 256)) throw new HttpError(400, 'invalid model')
+    return summarizeTokenUsage(registry.listSessions(), { ...range, projectId, cli, model })
+  })
+
+  app.post('/api/token-usage/otlp/v1/logs', { bodyLimit: 2 * 1024 * 1024 }, async req => {
+    const unmatched = registry.recordClaudeUsage(readClaudeOtlp(req.body))
+    return unmatched ? { partialSuccess: { rejectedLogRecords: String(unmatched), errorMessage: 'No uniquely matched, active Claude Code session' } } : {}
+  })
 
   app.get<{ Querystring: { days?: string; projectId?: string; cli?: string } }>('/api/skill-usage', async req => {
     const { days, projectId, cli } = req.query

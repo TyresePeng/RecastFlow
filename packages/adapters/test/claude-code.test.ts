@@ -174,20 +174,26 @@ describe('HOOK_SCRIPT v2 (real execution)', () => {
       expect(JSON.stringify(events)).not.toContain('SECRET')
     } finally { rmSync(tmp, { recursive: true, force: true }) }
   })
-  it('PreToolUse Bash → tool_start with command truncated to 200 chars', () => {
+  it('PreToolUse Bash → tool_start with description and command truncated to 200 chars', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'cf-hook-'))
     try {
-      runHook(tmp, 'b1', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo '.padEnd(201, 'x') } })
+      runHook(tmp, 'b1', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'echo '.padEnd(201, 'x'), description: 'Check the directory' } })
       const events = readSession(tmp, 'b1') as Array<{ event: string; tool: string; command?: string }>
       expect(events).toHaveLength(1)
       expect(events[0]?.command).toHaveLength(200)
+      expect(events[0]).toHaveProperty('description', 'Check the directory')
     } finally { rmSync(tmp, { recursive: true, force: true }) }
   })
-  it('PreToolUse Grep → tool_start with tool name only (no metadata extraction)', () => {
+  it('records a project-local search and correlates explicit failures', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'cf-hook-'))
     try {
-      runHook(tmp, 'g1', { hook_event_name: 'PreToolUse', tool_name: 'Grep', tool_input: { pattern: 'todo', path: '/somewhere' } })
-      expect(readSession(tmp, 'g1')).toEqual([{ ts: expect.any(Number), event: 'tool_start', tool: 'Grep' }])
+      const call = { tool_name: 'Grep', tool_use_id: 'search-1', tool_input: { pattern: 'todo', path: '/somewhere' } }
+      runHook(tmp, 'g1', { ...call, hook_event_name: 'PreToolUse' })
+      runHook(tmp, 'g1', { ...call, hook_event_name: 'PostToolUseFailure', error: 'private-error' })
+      expect(readSession(tmp, 'g1')).toEqual([
+        { ts: expect.any(Number), event: 'tool_start', tool: 'Grep', callId: 'search-1', pattern: 'todo', scope: '/somewhere' },
+        { ts: expect.any(Number), event: 'tool_done', tool: 'Grep', callId: 'search-1', status: 'failed' },
+      ])
     } finally { rmSync(tmp, { recursive: true, force: true }) }
   })
   it('PostToolUse → tool_done with tool name only (no ok field: payload carries no status)', () => {

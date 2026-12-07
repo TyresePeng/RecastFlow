@@ -18,6 +18,50 @@ import type { GraphData } from './graph'
 /** 工具徽标分类：file 类（Write/Edit/Read）/ shell（Bash）/ 其余中性。 */
 export type ToolKind = 'file' | 'shell' | 'other'
 
+const TOOL_LABELS: Readonly<Record<string, string>> = {
+  bash: '执行命令',
+  read: '读取文件',
+  write: '写入文件',
+  edit: '编辑文件',
+  multiedit: '编辑文件',
+  apply_patch: '应用补丁',
+  notebookedit: '编辑笔记本',
+  grep: '搜索内容',
+  glob: '查找文件',
+  glob_tool: '查找文件',
+  skill: '调用技能',
+}
+
+type TimelineEvent = Exclude<SessionEvent, { event: 'token_usage' | 'session_parent' }>
+
+const EVENT_LABELS: Record<TimelineEvent['event'], string> = {
+  session_start: '会话开始',
+  session_active: '恢复活动',
+  session_end: '会话结束',
+  session_done: '会话完成',
+  session_failed: '会话失败',
+  node_start: '节点开始',
+  node_done: '节点完成',
+  node_failed: '节点失败',
+  gate_wait: '等待审批',
+  gate_pass: '审批通过',
+  tool_start: '开始',
+  tool_done: '结束',
+}
+
+export function eventLabel(e: TimelineEvent): string {
+  return e.event === 'session_end' && e.status === 'failed' ? '会话失败' : EVENT_LABELS[e.event]
+}
+
+export function eventTitle(e: SessionEvent): string | null {
+  if ('node' in e) return e.node
+  if (e.event !== 'tool_start' && e.event !== 'tool_done') return null
+  if (e.description) return e.description
+  const tool = e.tool.toLowerCase()
+  if (Object.hasOwn(TOOL_LABELS, tool)) return TOOL_LABELS[tool]!
+  return toolEventKind(e) === 'shell' ? '执行命令' : `调用 ${e.tool}`
+}
+
 /** 观察流画布链头节点的摘要行：main 是主对话占位，说明节点语义。 */
 const MAIN_SUMMARY = '主对话'
 
@@ -37,8 +81,9 @@ export function toolEventKind(e: SessionEvent): ToolKind | null {
     if (e.path !== undefined) return 'file'
     if (e.command !== undefined) return 'shell'
   }
-  if (e.tool === 'Write' || e.tool === 'Edit' || e.tool === 'Read') return 'file'
-  if (e.tool === 'Bash') return 'shell'
+  const tool = e.tool.toLowerCase()
+  if (['read', 'write', 'edit', 'multiedit', 'apply_patch', 'notebookedit'].includes(tool)) return 'file'
+  if (tool === 'bash') return 'shell'
   return 'other'
 }
 
@@ -93,26 +138,80 @@ export function collectTouchedFiles(events: SessionEvent[]): string[] {
   return files
 }
 
-/** 「正在做什么」摘要：工具名 + path/command 元数据（无元数据为空串）。 */
-export type CurrentActivity = { tool: string; detail: string }
+/** 「正在做什么」与时间线使用同一份可读说明。 */
+export type CurrentActivity = { title: string; detail: string }
 
-/**
- * 进行中的工具活动：最新事件是 tool_start 即视为进行中。简化判定与"最后
- * 一个未配对 start"语义等价——流式快照下任何后续 tool_done/节点事件都会
- * 把更早的 start 挤出最新位，逐对扫描只在乱序（hook 丢失 done）时才有差异，
- * 观察台宁可误报进行中也不漏报。
- */
-export function currentActivity(events: SessionEvent[]): CurrentActivity | null {
-  const last = events.at(-1)
-  if (last === undefined || last.event !== 'tool_start') return null
-  return { tool: last.tool, detail: last.path ?? last.command ?? '' }
+type ToolDone = Extract<SessionEvent, { event: 'tool_done' }>
+type ToolStart = Extract<SessionEvent, { event: 'tool_start' }>
+
+export type TimelineRow = {
+  e: TimelineEvent
+  i: number
+  finished?: { events: ToolDone[]; i: number; status?: ToolDone['status']; exitCode?: number; description?: string }
 }
 
-/**
- * 时间线工具事件的摘要行内容：tool_start 的 path（file 类）或 command
- * （Bash，截断由写入方保证）；tool_done 只显示工具名（徽标），无摘要行。
- */
-export function eventMeta(e: SessionEvent): string | null {
+/** Projects/sessions are already isolated by the stream. Require an exact call ID within it. */
+export function timelineRows(events: SessionEvent[]): TimelineRow[] {
+  const rows: TimelineRow[] = []
+  const calls = new Map<string, TimelineRow>()
+  const toolKey = (e: ToolStart | ToolDone) => `${e.tool}\0${e.callId}`
+  for (const [i, e] of events.entries()) {
+    if (e.event === 'token_usage' || e.event === 'session_parent') continue
+    if (e.event === 'tool_done' && e.callId) {
+      const start = calls.get(toolKey(e))
+      if (start !== undefined) {
+        const previous = start.finished
+        if (previous === undefined) {
+          start.finished = { events: [e], i, status: e.status, exitCode: e.exitCode, description: e.description }
+        } else {
+          // OpenCode can send a generic after hook and an explicit terminal event.
+          previous.events.push(e)
+          previous.i = i
+          if (previous.status !== 'failed') previous.status = e.status ?? previous.status
+          previous.exitCode = e.exitCode ?? previous.exitCode
+          previous.description = e.description ?? previous.description
+        }
+        continue
+      }
+    }
+    const row = { e, i }
+    rows.push(row)
+    if (e.event === 'tool_start' && e.callId) calls.set(toolKey(e), row)
+  }
+  return rows
+}
+
+export function currentActivity(events: SessionEvent[], rows = timelineRows(events), projectRoot?: string): CurrentActivity | null {
+  let latestActivity = events.length - 1
+  while (events[latestActivity]?.event === 'token_usage' || events[latestActivity]?.event === 'session_parent') latestActivity--
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!
+    if (row.e.event === 'session_end' || row.e.event === 'session_done' || row.e.event === 'session_failed') break
+    if (row.e.event === 'tool_start' && row.finished === undefined && (row.e.callId || row.i === latestActivity)) {
+      return { title: eventTitle(row.e) ?? row.e.tool, detail: eventMeta(row.e, projectRoot) ?? '' }
+    }
+  }
+  return null
+}
+
+function displayPath(path: string, projectRoot?: string): string {
+  if (!projectRoot) return path
+  const normalized = path.replaceAll('\\', '/')
+  const root = projectRoot.replaceAll('\\', '/').replace(/\/+$/, '')
+  const windows = /^[a-z]:/i.test(root) || projectRoot.startsWith('\\\\')
+  const compare = (value: string) => windows ? value.toLowerCase() : value
+  if (compare(normalized) === compare(root)) return '.'
+  return compare(normalized).startsWith(`${compare(root)}/`) ? normalized.slice(root.length + 1) : path
+}
+
+export function eventMeta(e: SessionEvent, projectRoot?: string, description = false): string | null {
   if (e.event !== 'tool_start') return null
-  return e.skill ?? e.path ?? e.command ?? null
+  if (e.path) return displayPath(e.path, projectRoot)
+  if (e.skill) return e.skill
+  if (e.pattern || e.scope) {
+    return [e.pattern && `「${e.pattern}」`, e.scope && `范围 ${displayPath(e.scope, projectRoot)}`].filter(Boolean).join(' · ')
+  }
+  if (e.description || description || !e.command) return null
+  const preview = e.command.replace(/\s+/g, ' ').trim()
+  return preview.length > 100 ? `${preview.slice(0, 100)}…` : preview
 }

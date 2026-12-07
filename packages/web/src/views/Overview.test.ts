@@ -9,6 +9,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import {
   getHealth,
   getSkillUsage,
+  getTokenUsage,
   listPipelines,
   listProjects,
   listSessions,
@@ -22,6 +23,7 @@ vi.mock('../lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   getHealth: vi.fn(),
   getSkillUsage: vi.fn(),
+  getTokenUsage: vi.fn(),
   listSessions: vi.fn(),
   listProjects: vi.fn(),
   listPipelines: vi.fn(),
@@ -90,7 +92,11 @@ beforeEach(() => {
   MockEventSource.instances = []
   vi.stubGlobal('EventSource', MockEventSource)
   vi.mocked(getHealth).mockReset().mockResolvedValue({ ok: true, pid: 1, version: 'test' })
-  vi.mocked(getSkillUsage).mockReset()
+  vi.mocked(getSkillUsage).mockReset().mockResolvedValue({ skills: [], daily: {} })
+  vi.mocked(getTokenUsage).mockReset().mockResolvedValue({
+    totals: { input: 0, output: 0, reasoning: null, cacheRead: 0, cacheWrite: 0, total: 0, requests: 0 },
+    daily: [], models: [], sessions: [],
+  })
   vi.mocked(listSessions).mockReset().mockResolvedValue(SESSIONS)
   vi.mocked(listProjects).mockReset().mockResolvedValue(PROJECTS)
   vi.mocked(listPipelines).mockReset().mockImplementation(async (options?: { projectId?: string }) =>
@@ -99,6 +105,15 @@ beforeEach(() => {
 })
 
 describe('Overview', () => {
+  it('links to session token usage without loading the report on the overview', async () => {
+    vi.mocked(getHealth).mockResolvedValue({ ok: true, pid: 1, version: 'test', scope: 'global' })
+    const wrapper = await mountOverview()
+    try {
+      expect(wrapper.get('[data-testid="overview-token-link"]').attributes('href')).toBe('/sessions?tab=tokens')
+      expect(wrapper.find('[aria-label="Token 消耗"]').exists()).toBe(false)
+      expect(getTokenUsage).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
   it('shows lower-ranked skills on the next page and resets the ranking on filter changes', async () => {
     const skills = Array.from({ length: 6 }, (_, i) => ({
       name: `skill-${i + 1}`, calls: 6 - i, confirmedLoads: 0, daily: {}, sessions: [],
@@ -137,6 +152,15 @@ describe('Overview', () => {
     const wrapper = await mountOverview()
     const rows = wrapper.findAll('[data-testid="overview-cli-dist"] li')
     expect(rows.map(r => r.text())).toEqual(['claude-code1', 'opencode1', '未知1'])
+  })
+
+  it('excludes explicitly linked subagents from today and recent main sessions', async () => {
+    vi.mocked(listSessions).mockResolvedValue([...SESSIONS,
+      { ...SESSIONS[0]!, id: 'background-child', parentId: 's-running' },
+    ])
+    const wrapper = await mountOverview()
+    expect(wrapper.get('[data-testid="overview-today"]').text()).toBe('2')
+    expect(wrapper.get('[data-testid="overview-recent"]').text()).not.toContain('background-child')
   })
 
   it('links recent sessions to their /sessions/:id deep link', async () => {

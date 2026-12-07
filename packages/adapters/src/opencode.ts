@@ -96,14 +96,10 @@ import { join } from 'node:path'
 // defensive multi-key lookup (subagent_type / agent / command), applied to
 // both accepted spawn tool names ("task" and "subagent").
 // - Tool events (Plan 6 observatory): tool.execute.before/after fire for ALL
-//   tools and emit tool_start/tool_done. Metadata is deliberately minimal
-//   (privacy boundary): file-class tools report only the target path, the bash
-//   tool reports the command truncated to 200 chars, everything else reports
-//   just the tool name. Conversation and file CONTENT never enter the system.
+//   tools and emit tool_start/tool_done with call IDs and bounded metadata.
 // - Spawn tools ("task"/"subagent") never emit tool events: their lifecycle is
 //   owned by node_start/node_done — a tool event would double-record.
-// - tool_done carries no ok/fail flag: the after-hook payload gives no reliable
-//   status signal; recording a guess would corrupt the log. Known limitation.
+// - Explicit tool errors and numeric shell exit codes provide result metadata.
 // - GATE SPIKE conclusion (see compile source header for evidence): opencode
 //   1.19.0 has NO question-style tool; the only "asks the user" surface is
 //   permission.ask, which fires on every permission-gated call and lets the
@@ -116,24 +112,36 @@ import { join } from 'node:path'
 // Plugins must never break the host CLI: every hook body swallows errors.
 
 const COMMAND_LIMIT = 200
+const DESCRIPTION_LIMIT = 160
 // File-class tools carry the target path under one of these keys (varies across
 // opencode versions: camelCase filePath vs snake_case file_path). Multi-key
 // lookup mirrors the spawn-tool name resolution below.
 const FILE_PATH_KEYS = ['file_path', 'filePath', 'notebook_path', 'notebookPath']
 
-// Extract path/command metadata for a tool_start event. File-class path wins
-// over command; command is only read from the bash tool (same rule as the
-// claude-code side: a generic "command" key on unknown tools must not leak).
+// Extract a file path or a bounded shell command and its tool-supplied description.
 const metadataOf = (tool: string, args: unknown): Record<string, string> => {
   if (typeof args !== 'object' || args === null) return {}
   const record = args as Record<string, unknown>
+  if (tool === 'grep' || tool === 'glob' || tool === 'glob_tool') {
+    const { pattern, path } = record
+    return {
+      ...(typeof pattern === 'string' && pattern.length > 0 ? { pattern: pattern.slice(0, COMMAND_LIMIT) } : {}),
+      ...(typeof path === 'string' && path.length > 0 ? { scope: path.slice(0, 4096) } : {}),
+    }
+  }
   for (const key of FILE_PATH_KEYS) {
     const value = record[key]
     if (typeof value === 'string' && value.length > 0) return { path: value }
   }
   if (tool === 'bash') {
-    const value = record.command
-    if (typeof value === 'string' && value.length > 0) return { command: value.slice(0, COMMAND_LIMIT) }
+    const { command, description: rawDescription } = record
+    const description = typeof rawDescription === 'string'
+      ? rawDescription.trim().slice(0, DESCRIPTION_LIMIT).trimEnd()
+      : ''
+    return {
+      ...(typeof command === 'string' && command.length > 0 ? { command: command.slice(0, COMMAND_LIMIT) } : {}),
+      ...(description ? { description } : {}),
+    }
   }
   return {}
 }
@@ -160,6 +168,8 @@ const resolveNode = (args: unknown): string | null => {
 }
 
 const isSpawn = (tool: string): boolean => tool === 'task' || tool === 'subagent'
+const validCall = (callId: unknown): callId is string => typeof callId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(callId)
+const callInfo = (callId: unknown) => validCall(callId) ? { callId } : {}
 
 export const caesarflowPlugin: Plugin = async () => {
   return {
@@ -172,12 +182,12 @@ export const caesarflowPlugin: Plugin = async () => {
           return
         }
         if (typeof input.tool !== 'string' || input.tool.length === 0) return
-        await writeRecord(input.sessionID, { ts: Date.now(), event: 'tool_start', tool: input.tool, ...metadataOf(input.tool, output.args) })
+        await writeRecord(input.sessionID, { ts: Date.now(), event: 'tool_start', tool: input.tool, ...callInfo(input.callID), ...metadataOf(input.tool, output.args) })
       } catch {
         // hooks must never break the host CLI
       }
     },
-    'tool.execute.after': async (input) => {
+    'tool.execute.after': async (input, output) => {
       try {
         if (isSpawn(input.tool)) {
           const node = resolveNode(input.args)
@@ -185,9 +195,24 @@ export const caesarflowPlugin: Plugin = async () => {
           await writeRecord(input.sessionID, { ts: Date.now(), event: 'node_done', node: node })
           return
         }
-        // tool name only: no ok/fail is derivable from the after payload (see header).
         if (typeof input.tool !== 'string' || input.tool.length === 0) return
-        await writeRecord(input.sessionID, { ts: Date.now(), event: 'tool_done', tool: input.tool })
+        const exit = output.metadata?.exit
+        const result = input.tool === 'bash' && Number.isSafeInteger(exit)
+          ? { exitCode: exit, status: exit === 0 ? 'completed' : 'failed' } : {}
+        const description = input.tool === 'bash' ? metadataOf(input.tool, input.args).description : undefined
+        await writeRecord(input.sessionID, { ts: Date.now(), event: 'tool_done', tool: input.tool,
+          ...callInfo(input.callID), ...result, ...(description ? { description } : {}),
+        })
+      } catch {
+        // hooks must never break the host CLI
+      }
+    },
+    event: async ({ event }) => {
+      try {
+        if (event.type !== 'message.part.updated') return
+        const part = event.properties.part
+        if (part.type !== 'tool' || part.state.status !== 'error' || isSpawn(part.tool) || !validCall(part.callID)) return
+        await writeRecord(part.sessionID, { ts: Date.now(), event: 'tool_done', tool: part.tool, callId: part.callID, status: 'failed' })
       } catch {
         // hooks must never break the host CLI
       }

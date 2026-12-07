@@ -127,16 +127,16 @@ describe('collectTouchedFiles', () => {
 describe('currentActivity', () => {
   it('reports the latest event when it is an unpaired tool_start', () => {
     expect(currentActivity([{ ts: 1, event: 'tool_start', tool: 'Write', path: 'src/a.ts' }])).toEqual({
-      tool: 'Write',
+      title: '写入文件',
       detail: 'src/a.ts',
     })
     expect(currentActivity([{ ts: 1, event: 'tool_start', tool: 'Bash', command: 'pnpm test' }])).toEqual({
-      tool: 'Bash',
+      title: '执行命令',
       detail: 'pnpm test',
     })
-    // 既无 path 也无 command 的工具（如 Grep）只报工具名
+    // 没有参数摘要的工具仍显示动作名称。
     expect(currentActivity([{ ts: 1, event: 'tool_start', tool: 'Grep' }])).toEqual({
-      tool: 'Grep',
+      title: '搜索内容',
       detail: '',
     })
   })

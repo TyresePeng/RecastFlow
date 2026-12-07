@@ -7,6 +7,7 @@
  */
 import { z } from 'zod'
 import { CLI_IDS, type CliId } from './cli.js'
+import { tokenUsageEventSchema } from './token-usage.js'
 
 // 事件对象刻意不做 .strict()：追加日志需要前向兼容，未来新增字段不破坏旧 reader
 //
@@ -23,6 +24,7 @@ import { CLI_IDS, type CliId } from './cli.js'
 // - tool_start/tool_done（Plan 6 观察模式）：工具调用开始/结束——与节点事件
 //   正交，不参与节点状态机，只进时间线（web 徽标/文件面板/「正在做什么」摘要）
 export const sessionEventSchema = z.discriminatedUnion('event', [
+  tokenUsageEventSchema,
   z.object({
     ts: z.number(),
     event: z.literal('session_start'),
@@ -43,6 +45,8 @@ export const sessionEventSchema = z.discriminatedUnion('event', [
   // 上报）。时间线可见；deriveSessionStatus 据此把「终态之后的新活动」判回
   // running——没有它，恢复工作的会话会永远显示上一次的 done/failed。
   z.object({ ts: z.number(), event: z.literal('session_active') }),
+  // OpenCode may provide a child's identity after its first activity event.
+  z.object({ ts: z.number(), event: z.literal('session_parent'), parentId: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/) }),
   z.object({ ts: z.number(), event: z.literal('session_done') }),
   z.object({
     ts: z.number(),
@@ -57,7 +61,7 @@ export const sessionEventSchema = z.discriminatedUnion('event', [
   // 契约：command 由写入方（hooks/插件）截断到 200 字符再落盘（隐私边界——
   // 只留命令摘要，不留全文），reader 不再截断，避免两处截断逻辑漂移。
   // path/command 为可选元数据：file 类工具（Write/Edit/Read）给 path，
-  // Bash 给 command，其余工具只报工具名。
+  // Bash 给 command 和工具自带的简短用途说明。
   // 防御上限 .max(4096)：写入方违反截断契约（旧版 hook/第三方事件源）时，
   // 超限行被宽容解析整行丢弃——阻断全量命令进入内存/SSE/UI 放大隐私边界
   // 失效的影响面；上限远高于契约值 200，契约合法漂移（如 200→500）不会
@@ -68,6 +72,9 @@ export const sessionEventSchema = z.discriminatedUnion('event', [
     tool: z.string().min(1),
     path: z.string().min(1).max(4096).optional(),
     command: z.string().min(1).max(4096).optional(),
+    description: z.string().trim().min(1).max(160).optional().catch(undefined),
+    pattern: z.string().min(1).max(200).optional().catch(undefined),
+    scope: z.string().min(1).max(4096).optional().catch(undefined),
     skill: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/).optional(),
     callId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/).optional(),
   }),
@@ -76,7 +83,9 @@ export const sessionEventSchema = z.discriminatedUnion('event', [
     event: z.literal('tool_done'),
     tool: z.string().min(1),
     callId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/).optional(),
-    status: z.literal('completed').optional(),
+    status: z.enum(['completed', 'failed']).optional(),
+    exitCode: z.number().int().optional().catch(undefined),
+    description: z.string().trim().min(1).max(160).optional().catch(undefined),
   }),
 ])
 
@@ -103,6 +112,7 @@ export type SessionRun = {
   pipeline: string
   cli: CliId | null
   startedAt: number | null
+  parentId?: string
   /** 缺席的节点视为 'pending'（未开始），消费方应使用 nodeStates[id] ?? 'pending' */
   nodeStates: Record<string, NodeState>
   /** 原始事件时间线：applyEvent 每次调用 immutable 追加，供侧栏时间线展示 */
@@ -126,7 +136,12 @@ export type SessionStatus = 'running' | 'blocked' | 'failed' | 'done' | 'unknown
 
 /** 最后一条有效事件的时间；只有坏行或空文件时没有可推导时间。 */
 export function sessionLastEventAt(run: Pick<SessionRun, 'events'>): number | null {
-  return run.events.at(-1)?.ts ?? null
+  // Usage can arrive in a delayed OTLP batch after a newer activity event.
+  for (let index = run.events.length - 1; index >= 0; index--) {
+    const event = run.events[index]!
+    if (event.event !== 'token_usage' && event.event !== 'session_parent') return event.ts
+  }
+  return null
 }
 
 /**
@@ -177,7 +192,13 @@ export function applyEvents(run: SessionRun, events: readonly SessionEvent[]): S
     case 'session_start':
       next.pipeline = event.pipeline
       next.cli = event.cli
-      next.startedAt = event.ts
+      next.startedAt = next.parentId && next.startedAt !== null ? Math.min(next.startedAt, event.ts) : event.ts
+      break
+    case 'session_parent':
+      if (event.parentId !== next.id) {
+        next.parentId = event.parentId
+        next.startedAt = next.startedAt === null ? event.ts : Math.min(next.startedAt, event.ts)
+      }
       break
     case 'session_end':
     case 'session_done':
@@ -200,6 +221,7 @@ export function applyEvents(run: SessionRun, events: readonly SessionEvent[]): S
       break
     case 'tool_start':
     case 'tool_done':
+    case 'token_usage':
       // 工具流事件与节点状态完全正交：节点状态机只由节点级事件（node_*/gate_*）
       // 驱动，tool 事件是展示层数据（时间线徽标/文件面板），只追加进 events
       // 时间线（上方已统一追加）——动 nodeStates 会让画布出现幽灵节点

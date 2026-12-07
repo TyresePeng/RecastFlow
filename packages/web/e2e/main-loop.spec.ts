@@ -49,6 +49,46 @@ function writeSession(projectRoot: string, id: string, lines: string[]): string 
   return file
 }
 
+test('session canvas separates long labels and keeps dragged nodes when new nodes arrive', async ({ page }) => {
+  const base = env('CAESARFLOW_E2E_BASE')
+  const root = env('CAESARFLOW_E2E_PROJECT')
+  const long = 'inspect-' + 'a-very-long-module-name-'.repeat(8)
+  const ts = Date.now()
+  const events = [
+    { ts, event: 'session_start', pipeline: '', cli: 'opencode' },
+    { ts: ts + 1, event: 'node_start', node: long },
+    { ts: ts + 2, event: 'node_start', node: 'verify' },
+  ].map(value => JSON.stringify(value))
+  const file = writeSession(root, 'e2e-layout', events)
+  try {
+    await page.goto(`${base}/sessions/e2e-layout`)
+    await page.getByText('查看流程图', { exact: true }).click()
+    const canvas = page.getByTestId('observe-canvas')
+    const cards = canvas.getByTestId('cf-node')
+    await expect(cards).toHaveCount(3)
+    const main = (await cards.nth(0).boundingBox())!
+    const label = (await cards.nth(1).boundingBox())!
+    const verify = (await cards.nth(2).boundingBox())!
+    expect(main.x + main.width).toBeLessThan(label.x)
+    expect(label.x + label.width).toBeLessThan(verify.x)
+    const node = canvas.locator('.vue-flow__node').nth(1)
+    const before = await node.evaluate(element => element.style.transform)
+    await page.mouse.move(label.x + label.width / 2, label.y + label.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(label.x + label.width / 2, label.y + label.height / 2 + 55, { steps: 6 })
+    await page.mouse.up()
+    const moved = await node.evaluate(element => element.style.transform)
+    expect(moved).not.toBe(before)
+    writeSession(root, 'e2e-layout', [...events, JSON.stringify({ ts: ts + 3, event: 'node_start', node: 'publish' })])
+    await expect(cards).toHaveCount(4)
+    expect(await node.evaluate(element => element.style.transform)).toBe(moved)
+    await canvas.getByRole('button', { name: '自动排列' }).click()
+    await expect.poll(() => node.evaluate(element => element.style.transform)).toBe(before)
+  } finally {
+    rmSync(file, { force: true })
+  }
+})
+
 /** 固化后的草稿 → 加 gate 节点 + on-success 条件边（覆盖节点与条件修改）。 */
 const EDITED_YAML = [
   'apiVersion: caesarflow/v1',

@@ -104,6 +104,71 @@ afterEach(async () => {
 })
 
 describe('central multi-project aggregation', () => {
+  it('exposes explicit parent identity without removing child usage', async () => {
+    seedProject('Demo', 'demo', 'child', [
+      event({ ts: 10, event: 'session_start', pipeline: '', cli: 'opencode' }),
+      event({ ts: 2, event: 'session_parent', parentId: 'root' }),
+      event({ ts: Date.parse('2025-04-02T01:00:00Z'), event: 'token_usage', usageId: 'step', model: null,
+        tokens: { input: 3, output: 2, cacheRead: 0, cacheWrite: 0 } }),
+    ])
+    app = buildServer({ dataRoot })
+    expect((await app.inject('/api/sessions')).json()).toMatchObject([{ id: 'child', parentId: 'root', startedAt: 2, lastEventAt: 10 }])
+    expect((await app.inject('/api/token-usage?from=2025-04-02&to=2025-04-02')).json().totals.total).toBe(5)
+  })
+
+  it('counts post-activation usage in old sessions, deduplicating per project and replaying from disk', async () => {
+    const usage = (date: string, id: string, input: number, total?: number) => event({ ts: Date.parse(date), event: 'token_usage', usageId: id,
+      model: 'provider/model', tokens: { input, output: 5, cacheRead: 3, cacheWrite: 2, reasoning: 1, total } })
+    const a = seedProject('Alpha', 'alpha', 'shared', [start(1, ''),
+      usage('2025-04-01T23:59:59Z', 'outside', 100), usage('2025-04-02T00:00:00Z', 'step-1', 10),
+      usage('2025-04-02T00:00:01Z', 'step-1', 10), usage('2025-04-03T23:59:59Z', 'step-2', 20, 30)])
+    const b = seedProject('Beta', 'beta', 'shared', [start(1, ''), usage('2025-04-02T01:00:00Z', 'step-1', 30)])
+    const url = '/api/token-usage?from=2025-04-02&to=2025-04-04'
+    app = buildServer({ dataRoot })
+    const response = await app.inject(url)
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toMatchObject({
+      totals: { input: 60, output: 15, cacheRead: 9, cacheWrite: 6, reasoning: 3, total: 92, requests: 3 },
+      daily: [
+        { date: '2025-04-02', input: 40, output: 10, cacheRead: 6, cacheWrite: 4, reasoning: 2, total: 62, requests: 2 },
+        { date: '2025-04-03', input: 20, output: 5, total: 30, requests: 1 },
+        { date: '2025-04-04', input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: null, total: 0, requests: 0 },
+      ],
+      sessions: [
+        { id: 'shared', projectId: a.id, input: 30, output: 10, total: 51 },
+        { id: 'shared', projectId: b.id, input: 30, output: 5, total: 41 },
+      ],
+    })
+    await app.close()
+    app = buildServer({ dataRoot })
+    const filtered = (await app.inject(`${url}&projectId=${b.id}&cli=claude-code&model=provider%2Fmodel`)).json()
+    expect(filtered.totals.total).toBe(41)
+    expect(filtered.daily[0]).toMatchObject({ input: 30, output: 5, requests: 1 })
+    expect(filtered.sessions).toMatchObject([{ id: 'shared', projectId: b.id, input: 30, output: 5 }])
+    expect((await app.inject(`${url}&cli=opencode`)).json().totals.requests).toBe(0)
+    expect((await app.inject('/api/token-usage?from=2025-02-30&to=2025-04-03')).statusCode).toBe(400)
+  })
+
+  it('takes only Claude request usage from OTLP, and treats repeated batches as one request', async () => {
+    const project = seedProject('Alpha', 'alpha', 'claude-1', [start(1, '')])
+    const fields = { 'event.name': 'api_request', 'session.id': 'claude-1', 'event.timestamp': '2025-04-02T00:03:00Z',
+      model: 'claude-test', request_id: 'req_1', input_tokens: 10, output_tokens: 5,
+      cache_read_tokens: 3, cache_creation_tokens: 2, prompt: 'private payload' }
+    const record = { attributes: Object.entries(fields).map(([key, value]) => ({ key,
+      value: typeof value === 'number' ? { intValue: String(value) } : { stringValue: value },
+    })) }
+    const payload = { resourceLogs: [{ scopeLogs: [{ scope: { name: 'com.anthropic.claude_code.events' }, logRecords: [record,
+      { attributes: record.attributes.map(attr => attr.key === 'event.name' ? { ...attr, value: { stringValue: 'user_prompt' } } : attr) }] }] }] }
+    app = buildServer({ dataRoot })
+    for (let i = 0; i < 2; i++) {
+      const result = await app.inject({ method: 'POST', url: '/api/token-usage/otlp/v1/logs', payload })
+      expect(result.statusCode).toBe(200)
+    }
+    const usage = (await app.inject('/api/token-usage?from=2025-04-02&to=2025-04-02')).json()
+    expect(usage.totals).toMatchObject({ total: 20, requests: 1 })
+    expect(usage.sessions[0]).toMatchObject({ id: 'claude-1', projectId: project.id })
+    expect(readFileSync(join(project.sessions, 'claude-1.jsonl'), 'utf8')).not.toContain('private payload')
+  })
   it('counts explicit skill calls once per session and filters by project and CLI', async () => {
     const ts = Date.now()
     const today = new Date(ts).toISOString().slice(0, 10)
@@ -157,11 +222,11 @@ describe('central multi-project aggregation', () => {
     expect(sessions.statusCode).toBe(200)
     expect(sessions.json()).toEqual([
       {
-        id: 'shared', projectId: b.id, projectName: 'Beta', pipeline: 'beta-flow', cli: 'claude-code',
+        id: 'shared', projectId: b.id, projectName: 'Beta', projectRoot: b.root, pipeline: 'beta-flow', cli: 'claude-code',
         startedAt: 3, nodeStates: { review: 'blocked' }, status: 'blocked', lastEventAt: 4,
       },
       {
-        id: 'shared', projectId: a.id, projectName: 'Alpha', pipeline: 'alpha-flow', cli: 'claude-code',
+        id: 'shared', projectId: a.id, projectName: 'Alpha', projectRoot: a.root, pipeline: 'alpha-flow', cli: 'claude-code',
         startedAt: 1, nodeStates: { plan: 'running' }, status: 'running', lastEventAt: 2,
       },
     ])

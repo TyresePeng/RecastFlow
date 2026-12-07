@@ -80,13 +80,11 @@ function skillFile(p: Pipeline, n: PipelineNode & { type: 'skill' }, projectRoot
  * - Write/Edit/Read/NotebookEdit 等 file 类工具 → path（tool_input 的
  *   file_path/notebook_path，取先命中者）；
  * - Bash → command 截断 200 字符（隐私边界：只留命令摘要，不留全文）；
- * - 其余工具只写工具名。
+ * - Grep/Glob → pattern 和 scope。工具调用 ID 用于配对。
  * - Task/Agent（spawn 工具）**不写 tool 事件**：节点生命周期由 node_start/
  *   node_done 专属路径记录（且两者在同一 PreToolUse 会重叠），再写 tool 事件
  *   会在时间线上产生双重记录。
- * - tool_done 只写工具名、不含 ok/fail：PostToolUse 载荷无可靠结果状态
- *   （tool_response 形状随版本漂移，判定失败会把猜测写进日志）——失败可见性
- *   是已知局限，留待 Plan 3 的 `recastflow hook` 统一协议时补。
+ * - PostToolUseFailure 提供明确的失败标记。
  *
  * deploy 与 observe 安装的是同一份脚本（"安装即监控"）。JSON 解析栈与 v1
  * 相同（node 内置 JSON.parse，不引入 jq/bash 依赖）。
@@ -107,36 +105,45 @@ export const HOOK_SCRIPT = `#!/usr/bin/env node
 // - Node events: SubagentStart/SubagentStop (preferred) + PreToolUse on Task|Agent
 //   as fallback for older CLIs without Subagent* events.
 // - Tool events (Plan 6 observatory): PreToolUse/PostToolUse on ALL tools emit
-//   tool_start/tool_done. Metadata is deliberately minimal (privacy boundary):
-//   file-class tools report only the target path, Bash reports the command
-//   truncated to 200 chars, everything else reports just the tool name. Conversation
-//   and file CONTENT never enter the system.
+//   tool_start/tool_done with the call ID and bounded file, shell or search metadata.
 // - Spawn tools (Task/Agent) never emit tool events: their lifecycle is owned by
 //   node_start/node_done (and both fire on the same PreToolUse) — a tool event
 //   would double-record on the timeline.
-// - tool_done carries no ok/fail flag: the PostToolUse payload has no reliable
-//   status signal; recording a guess would corrupt the log. Known limitation.
+// - PostToolUseFailure records an explicit failure without the error text.
 // Real-machine verification is still pending (docs/superpowers/spikes/2026-11-18-hooks-spike.md).
 // Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
-// Privacy boundary: command metadata is a summary, never the full transcript.
+// Shell metadata is limited to a command preview and a short description.
 const COMMAND_LIMIT = 200
+const DESCRIPTION_LIMIT = 160
 // File-class tools carry the target path under one of these keys (varies across CLI versions).
 const FILE_PATH_KEYS = ['file_path', 'notebook_path']
 
-// Extract path/command metadata for a tool_start event. File-class path wins over
-// command (the two key sets never co-occur in practice); anything else reports no metadata.
+// Extract a file path or a bounded shell command and its tool-supplied description.
 const metadataOf = (toolName, toolInput) => {
   if (!toolInput || typeof toolInput !== 'object') return {}
+  if (toolName === 'Grep' || toolName === 'Glob') {
+    const { pattern, path } = toolInput
+    return {
+      ...(typeof pattern === 'string' && pattern.length > 0 ? { pattern: pattern.slice(0, COMMAND_LIMIT) } : {}),
+      ...(typeof path === 'string' && path.length > 0 ? { scope: path.slice(0, 4096) } : {}),
+    }
+  }
   for (const key of FILE_PATH_KEYS) {
     const value = toolInput[key]
     if (typeof value === 'string' && value.length > 0) return { path: value }
   }
   if (toolName === 'Bash') {
-    const value = toolInput.command
-    if (typeof value === 'string' && value.length > 0) return { command: value.slice(0, COMMAND_LIMIT) }
+    const { command, description: rawDescription } = toolInput
+    const description = typeof rawDescription === 'string'
+      ? rawDescription.trim().slice(0, DESCRIPTION_LIMIT).trimEnd()
+      : ''
+    return {
+      ...(typeof command === 'string' && command.length > 0 ? { command: command.slice(0, COMMAND_LIMIT) } : {}),
+      ...(description ? { description } : {}),
+    }
   }
   return {}
 }
@@ -168,6 +175,8 @@ process.stdin.on('end', async () => {
     if (!sessionId) process.exit(0)
     const eventName = input.hook_event_name
     const tool = input.tool_name
+    const callId = input.tool_use_id
+    const call = typeof callId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(callId) ? { callId } : {}
     let kind = null
     let node = null
     let toolEvent = null
@@ -184,10 +193,11 @@ process.stdin.on('end', async () => {
       kind = 'node_start'
       node = asNode(input.tool_input ? input.tool_input.subagent_type : null)
     } else if (eventName === 'PreToolUse' && typeof tool === 'string' && tool.length > 0) {
-      toolEvent = { ts: Date.now(), event: 'tool_start', tool: tool, ...metadataOf(tool, input.tool_input) }
-    } else if (eventName === 'PostToolUse' && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
-      // tool name only: no ok/fail is derivable from the PostToolUse payload (see header).
-      toolEvent = { ts: Date.now(), event: 'tool_done', tool: tool }
+      toolEvent = { ts: Date.now(), event: 'tool_start', tool, ...call, ...metadataOf(tool, input.tool_input) }
+    } else if ((eventName === 'PostToolUse' || eventName === 'PostToolUseFailure') && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
+      toolEvent = { ts: Date.now(), event: 'tool_done', tool, ...call,
+        ...(eventName === 'PostToolUseFailure' ? { status: 'failed' } : {}),
+      }
     }
     if (toolEvent) {
       await writeEvent(sessionId, toolEvent)
@@ -214,7 +224,7 @@ export const CLAUDE_SETTINGS_PATH = '.claude/settings.json'
  * hook entry 一律视为本工具所有、先剔除再追加新条目——替换语义），用户
  * 手工添加的其它 hooks 不受影响。
  */
-const CAESARFLOW_HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop'] as const
+const CAESARFLOW_HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop'] as const
 
 /**
  * recastflow hook 条目的产物指纹（合并写时识别本工具拥有的条目）。选定部署的
@@ -299,6 +309,7 @@ export function observerArtifacts(): CompiledFile[] {
     hooks: {
       PreToolUse: [{ hooks: [hookCommand] }],
       PostToolUse: [{ hooks: [hookCommand] }],
+      PostToolUseFailure: [{ hooks: [hookCommand] }],
       SubagentStart: [{ hooks: [hookCommand] }],
       SubagentStop: [{ hooks: [hookCommand] }],
     },

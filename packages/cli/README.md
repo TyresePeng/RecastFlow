@@ -1,0 +1,71 @@
+# RecastFlow
+
+**Turn a good AI coding session into a workflow you can run again.** RecastFlow is a local browser workbench for **Claude Code** and **OpenCode**. Follow commands and tool calls in real time, capture a session as an editable workflow, and deploy it as native configuration for the CLI you already use.
+
+[中文](https://github.com/TyresePeng/RecastFlow#readme) · [Product screenshots](https://github.com/TyresePeng/RecastFlow/blob/main/README.en.md) · [Report an issue](https://github.com/TyresePeng/RecastFlow/issues)
+
+## Install from npm
+
+Requires **Node.js 22.16.0 or later**. The browser workbench is included through the package's dependencies; no source build is needed.
+
+```bash
+npm install -g @tyrese_guo_peng/recastflow --ignore-scripts
+recastflow --help
+```
+
+`--ignore-scripts` skips the install hook so you can choose where to enable monitoring. Without it, an interactive global install can bind monitoring to your user-level CLI configuration.
+
+## Watch a session
+
+From a project directory, enable monitoring for the CLI you use and open the workbench:
+
+```bash
+recastflow observe --targets claude-code
+recastflow ui
+```
+
+Use `--targets opencode` for OpenCode. Start a new session in that project after enabling monitoring. In the **Sessions** view, you can follow tool calls live, see file paths the agent touched, and turn a recorded session into a workflow draft. Edit the draft on the canvas or as YAML. If your browser doesn't open automatically, use the local URL printed by `recastflow ui`.
+
+## Create and deploy a workflow
+
+Run `recastflow init` to choose a built-in template, or save this example as `review.cf.yaml`:
+
+```yaml
+apiVersion: caesarflow/v1
+name: review
+targets: [claude-code, opencode]
+nodes:
+  - id: specify
+    type: agent
+    template: spec-writer
+  - id: human-review
+    type: gate
+    mode: human
+  - id: plan
+    type: agent
+    template: planner
+edges:
+  - [specify, human-review]
+  - [human-review, plan]
+```
+
+```bash
+recastflow validate review.cf.yaml
+recastflow deploy review.cf.yaml --targets claude-code
+```
+
+Deployment previews the changes before writing native CLI files into the current project. After confirming, open or restart the target CLI and run `/pipeline-review`. The human review gate tells the CLI to ask for confirmation; RecastFlow does not enforce a runtime pause.
+
+## Monitor across projects
+
+Use `recastflow bind --global` to enable monitoring in your user-level CLI configuration, then open the multi-project workbench with `recastflow ui --global`. This mode also provides a user-level skill library for managing and deploying reusable skills to both CLIs.
+
+| Command | Use it to |
+| --- | --- |
+| `recastflow doctor` | Diagnose global bindings and local service health. |
+| `recastflow rollback` | Restore files overwritten by the last backed-up project deployment. |
+| `recastflow unbind --global` | Remove RecastFlow's user-level bindings while keeping session history. Run this before uninstalling if you enabled global monitoring. |
+
+Session logs stay on your machine, and the workbench listens only on `127.0.0.1`. Logs can include tool names, file paths, and truncated shell commands. See the [privacy details](https://github.com/TyresePeng/RecastFlow/blob/main/docs/reference.md#隐私边界).
+
+MIT · [Documentation](https://github.com/TyresePeng/RecastFlow/tree/main/docs) · [Star on GitHub](https://github.com/TyresePeng/RecastFlow)

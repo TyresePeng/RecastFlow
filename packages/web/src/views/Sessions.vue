@@ -7,11 +7,11 @@
  * /api/sessions/stream——连接即推全量快照，任何会话变更重推，新会话自动
  * 出现无需手动刷新；断流保留已拉数据并显示非实时徽标，EventSource 原生
  * 自动重连）→ 组合过滤（pipeline / CLI / 派生状态 / 时间窗 / 关键字，见
- * visibleSessions）→ 点开 session：router.push /sessions/:id——**选中
+ * matchingSessions）→ 点开 session：router.push /sessions/:id——**选中
  * 会话以路由参数为唯一事实源**，详情可深链直达（/sessions/:id 与列表
  * 共用本组件，路由参数驱动 selectedId computed）；打开后
  * getPipeline(session.pipeline) → loadPipeline → yamlToGraph → VueFlow
- * 只读渲染（不可拖拽/连线，节点复用 FlowNode，状态色来自
+ * 查看运行拓扑（可移动节点位置，节点复用 FlowNode，状态色来自
  * run.nodeStates[id] ?? 'pending'——pending 灰 / running 蓝脉冲 /
  * done 绿 / blocked 橙 / failed 红，spec §5.5）；SSE 经 useSessionStream
  * 订阅 /api/sessions/:id/stream，首帧即全量快照（含 events 时间线），
@@ -34,21 +34,19 @@
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { VueFlow } from '@vue-flow/core'
-import '@vue-flow/core/dist/style.css'
-import '@vue-flow/core/dist/theme-default.css'
 import type { CliId, NodeState, SessionEvent } from '@tyrese_guo_peng/recastflow-core'
-import { CLI_IDS, captureToPipeline, ID_PATTERN, loadPipeline } from '@tyrese_guo_peng/recastflow-core'
+import { CLI_IDS, addTokenUsage, captureToPipeline, emptyTokenTotals, ID_PATTERN, loadPipeline } from '@tyrese_guo_peng/recastflow-core'
 import type { NodeMouseEvent } from '@vue-flow/core'
 import { ApiError, createPipeline, getPipeline, listPipelines, type SessionSummary } from '../lib/api'
 import { listStatus } from '../lib/status'
 import { yamlToGraph, type GraphData } from '../lib/graph'
-import { collectTouchedFiles, currentActivity, eventMeta, observeToGraph, toolEventKind } from '../lib/observe'
+import { collectTouchedFiles, currentActivity, eventLabel, eventMeta, eventTitle, observeToGraph, timelineRows, toolEventKind } from '../lib/observe'
 import { useSessionStream } from '../composables/useSessionStream'
 import { useSessionsList } from '../composables/useSessionsList'
 import { useToast } from '../composables/useToast'
 import { useClock } from '../composables/useClock'
-import FlowNode from '../components/FlowNode.vue'
+import SessionGraph from '../components/SessionGraph.vue'
+import TokenUsagePanel from '../components/TokenUsagePanel.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 
 // —— 列表（REST 首拉 + 全局流快照驱动，见 useSessionsList）——
@@ -109,6 +107,7 @@ function clearFilters(): void {
 const selectedId = computed<string | null>(() =>
   typeof route.params.id === 'string' && route.params.id !== '' ? route.params.id : null,
 )
+const tokenTab = computed(() => selectedId.value === null && route.query.tab === 'tokens')
 
 /** 未选会话时 composable 不建立连接；run 由 SSE 全量快照驱动。 */
 const selectedProject = computed(() => typeof route.query.projectId === 'string' ? route.query.projectId : undefined)
@@ -116,6 +115,8 @@ const { run, connected, recentEvents } = useSessionStream(selectedId, undefined,
 
 // —— 详情只读画布 ——
 const graph = ref<GraphData | null>(null)
+const graphOpen = ref(false)
+const canvasKey = computed(() => JSON.stringify([selectedProject.value, selectedId.value]))
 /** 画布降级原因（有归属会话的 pipeline 缺失 / DSL 失效）：非 null 时该
  * 会话仅时间线可用。观察会话（pipeline === ''）不再走 banner——由
  * observedGraph 兜底为观察流画布。 */
@@ -137,16 +138,19 @@ function describeError(e: unknown, action: string): string {
 }
 
 /** startedAt 倒序（server 已降序，这里防御性重排；null 沉底）+ 组合过滤。 */
-const visibleSessions = computed(() => {
+const matchingSessions = computed(() => {
   const keyword = filterKeyword.value.trim().toLowerCase()
   const windowMs = WINDOW_MS[filterWindow.value]
   const minTs = filterWindow.value === 'today' ? new Date(now.value).setHours(0, 0, 0, 0)
     : windowMs === undefined ? null : now.value - windowMs
+  const tomorrow = new Date(now.value)
+  tomorrow.setHours(24, 0, 0, 0)
   return sessions.value
     .filter(s => filterPipeline.value === '' || s.pipeline === filterPipeline.value)
     .filter(s => filterCli.value === '' || (s.cli ?? 'unknown') === filterCli.value)
     .filter(s => filterStatus.value === '' || listStatus(s) === filterStatus.value)
     .filter(s => minTs === null || (s.startedAt !== null && s.startedAt >= minTs))
+    .filter(s => filterWindow.value !== 'today' || (s.startedAt !== null && s.startedAt < tomorrow.getTime()))
     .filter(s =>
       keyword === '' ||
       s.id.toLowerCase().includes(keyword) ||
@@ -156,13 +160,46 @@ const visibleSessions = computed(() => {
     .sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))
 })
 
+function sessionKey(s: SessionSummary, id = s.id): string {
+  return JSON.stringify([s.projectId ?? '', id])
+}
+
+const sessionGroups = computed(() => {
+  const byKey = new Map(sessions.value.map(s => [sessionKey(s), s]))
+  const matching = new Set(matchingSessions.value.map(s => sessionKey(s)))
+  const groups = new Map<string, { main: SessionSummary; children: SessionSummary[] }>()
+  for (const s of matchingSessions.value) {
+    let main = s
+    const visited = new Set([sessionKey(s)])
+    while (main.parentId !== undefined) {
+      const key = sessionKey(main, main.parentId)
+      const parent = byKey.get(key)
+      if (parent === undefined) break
+      if (visited.has(key)) { main = s; break }
+      visited.add(key)
+      main = parent
+    }
+    const key = sessionKey(main)
+    if (filterWindow.value === 'today' && (main.parentId !== undefined || !matching.has(key))) continue
+    const group = groups.get(key) ?? { main, children: [] }
+    if (main !== s) group.children.push(s)
+    groups.set(key, group)
+  }
+  return [...groups.values()].sort((a, b) => (b.main.startedAt ?? 0) - (a.main.startedAt ?? 0))
+})
+const expandedGroups = ref(new Set<string>())
+function toggleChildren(s: SessionSummary): void {
+  const key = sessionKey(s)
+  if (!expandedGroups.value.delete(key)) expandedGroups.value.add(key)
+}
+
 const pageSizes = [10, 20, 50, 100]
 const pageSize = ref(10)
 const page = ref(1)
-const totalPages = computed(() => Math.max(1, Math.ceil(visibleSessions.value.length / pageSize.value)))
+const totalPages = computed(() => Math.max(1, Math.ceil(sessionGroups.value.length / pageSize.value)))
 const pagedSessions = computed(() => {
   const start = (page.value - 1) * pageSize.value
-  return visibleSessions.value.slice(start, start + pageSize.value)
+  return sessionGroups.value.slice(start, start + pageSize.value)
 })
 watch([filterQuery, pageSize], () => { page.value = 1 })
 watch(totalPages, count => { page.value = Math.min(page.value, count) })
@@ -311,11 +348,21 @@ function matchesNodeFilter(e: SessionEvent): boolean {
 /** 过滤后的行 = 事件 + 未过滤数组的绝对索引：索引随行携带，截断窗口取
  * 末尾（最新）LIMIT 条——绝对索引用作列表 key 与展开标记，窗口随 SSE
  * 追加滑动时已展开的原始 JSON 不错位；过滤切换时索引同样不重排。 */
-const filteredEvents = computed<{ e: SessionEvent; i: number }[]>(() =>
-  (run.value?.events ?? [])
-    .map((e, i) => ({ e, i }))
-    .filter(({ e }) => matchesNodeFilter(e)),
-)
+const sessionRows = computed(() => timelineRows(run.value?.events ?? []))
+const tokenFormat = new Intl.NumberFormat('zh-CN')
+const sessionTokens = computed(() => {
+  const totals = emptyTokenTotals()
+  const seen = new Set<string>()
+  for (const event of run.value?.events ?? []) {
+    if (event.event !== 'token_usage' || seen.has(event.usageId)) continue
+    seen.add(event.usageId)
+    addTokenUsage(totals, event)
+  }
+  return totals
+})
+const projectRoot = computed(() => sessions.value.find(session => session.id === selectedId.value &&
+  (selectedProject.value === undefined || session.projectId === selectedProject.value))?.projectRoot)
+const filteredEvents = computed(() => sessionRows.value.filter(({ e }) => matchesNodeFilter(e)))
 
 /** 截断态：未展开且（过滤后）事件总数超出上限——决定提示行渲染。 */
 const timelineTruncated = computed(
@@ -326,12 +373,24 @@ const visibleEvents = computed(() => {
   const rows = filteredEvents.value
   const start =
     showAllEvents.value || rows.length <= TIMELINE_LIMIT ? 0 : rows.length - TIMELINE_LIMIT
-  return rows.slice(start)
+  return rows.slice(start).map(row => {
+    const result = row.finished ?? (row.e.event === 'tool_done' ? row.e : undefined)
+    const end = row.finished?.events[0]?.ts
+    const duration = end !== undefined && end >= row.e.ts ? end - row.e.ts : undefined
+    const label = result?.status === 'failed' ? '失败'
+      : result?.status === 'completed' ? '已完成'
+      : row.finished ? '已结束'
+      : row.e.event === 'session_end' && row.e.status !== 'failed' && run.value?.cli === 'opencode' ? '本轮结束'
+      : eventLabel(row.e)
+    const title = row.e.event === 'tool_start' ? row.e.description ?? result?.description ?? eventTitle(row.e) : eventTitle(row.e)
+    const meta = eventMeta(row.e, projectRoot.value, Boolean(result?.description))
+    return { ...row, title, label, duration, exitCode: result?.exitCode,
+      meta }
+  })
 })
 
-/** 事件行展示的 node：session_start/tool 事件无 node 字段 → '-'。 */
-function eventNode(e: SessionEvent): string {
-  return 'node' in e ? e.node : '-'
+function formatCallDuration(ms: number): string {
+  return ms < 1000 ? `${ms} 毫秒` : `${(ms / 1000).toFixed(1)} 秒`
 }
 
 /** 加载指定 pipeline 的 DSL 构建只读画布（响应带令牌判序，迟到旧响应整包丢弃）。 */
@@ -381,10 +440,13 @@ async function inferPipelineName(nodeNames: string[], id: string): Promise<strin
  * 打开详情 = push 详情路由（深链契约）：/sessions/:id 与列表共用本组件，
  * 路由参数驱动 selectedId；状态复位与画布加载由下方 watcher 链承接。
  */
-function openSession(s: SessionSummary): void {
+function sessionLocation(s: SessionSummary) {
   const path = `/sessions/${encodeURIComponent(s.id)}`
   const query = { ...filterQuery.value, ...(s.projectId === undefined ? {} : { projectId: s.projectId }) }
-  void router.push(Object.keys(query).length === 0 ? path : { path, query })
+  return Object.keys(query).length === 0 ? path : { path, query }
+}
+function openSession(s: SessionSummary): void {
+  void router.push(sessionLocation(s))
 }
 
 /**
@@ -392,7 +454,7 @@ function openSession(s: SessionSummary): void {
  * 时间线展开/过滤、画布与降级、固化面板全部随路由参数重置；pipeline 归属
  * 明确时立即尝试加载画布。
  */
-watch(selectedId, (id) => {
+watch([selectedId, selectedProject], ([id]) => {
   expanded.value = new Set()
   // 时间线截断回到默认：展开状态是单会话视图状态，不跨会话延续
   showAllEvents.value = false
@@ -449,25 +511,6 @@ watch(run, async (r) => {
   inferredPipeline.value = inferred
   await loadGraph(inferred, r.id)
 })
-
-/** 节点状态（缺席视为 pending，spec §5.4）。 */
-function statusOf(id: string): NodeState {
-  return run.value?.nodeStates[id] ?? 'pending'
-}
-
-// —— Vue Flow 派生（只读：不可拖拽/连线/删除）——
-const flowNodes = computed(() =>
-  (graph.value?.nodes ?? []).map(n => ({
-    id: n.id,
-    type: 'cf',
-    position: n.position,
-    data: { node: n, invalid: false, warning: false, issues: [] },
-  })),
-)
-
-const flowEdges = computed(() =>
-  (graph.value?.edges ?? []).map((e, i) => ({ id: `e-${i}`, source: e.from, target: e.to })),
-)
 
 // —— 观察流画布（pipeline === '' 且未命中推断 DSL 图时的兜底视图）——
 
@@ -582,19 +625,6 @@ async function confirmCapture(): Promise<void> {
   }
 }
 
-const observeFlowNodes = computed(() =>
-  (observedGraph.value?.nodes ?? []).map(n => ({
-    id: n.id,
-    type: 'cf',
-    position: n.position,
-    data: { node: n, invalid: false, warning: false, issues: [] },
-  })),
-)
-
-const observeFlowEdges = computed(() =>
-  (observedGraph.value?.edges ?? []).map((e, i) => ({ id: `o-${i}`, source: e.from, target: e.to })),
-)
-
 /** 观察流节点点击 → 时间线过滤切换（再点同一节点清除）。 */
 function onObserveNodeClick(e: NodeMouseEvent): void {
   selectedNode.value = selectedNode.value === e.node.id ? null : e.node.id
@@ -605,8 +635,8 @@ function onObserveNodeClick(e: NodeMouseEvent): void {
 /** 本次会话动过的文件（tool_start path 去重保首现序）；空 → 面板隐藏。 */
 const touchedFiles = computed(() => collectTouchedFiles(run.value?.events ?? []))
 
-/** 正在做摘要：最新事件是 tool_start → 进行中；否则空闲（判定语义见 observe.ts）。 */
-const doing = computed(() => currentActivity(run.value?.events ?? []))
+/** 当前会话中最近一条仍在执行的工具调用。 */
+const doing = computed(() => currentActivity(run.value?.events ?? [], sessionRows.value, projectRoot.value))
 
 /** cli 徽标文本：null = 未知（未收到 session_start）。 */
 function cliLabel(cli: CliId | null): string {
@@ -617,9 +647,20 @@ function cliLabel(cli: CliId | null): string {
 <template>
   <section class="sessions cf-page" :class="{ 'has-detail': selectedId !== null }">
     <header class="cf-page-head"><div><p class="cf-eyebrow">运行观测</p><h1>运行会话</h1><p>查看实时活动、工具调用与流程节点。</p></div></header>
-    <p v-if="loadError !== null" data-testid="sessions-load-error" class="error-bar">{{ loadError }}</p>
+    <nav class="session-tabs" aria-label="运行会话视图">
+      <RouterLink
+        data-testid="session-tab-list" :to="{ path: '/sessions', query: filterQuery }"
+        :class="{ active: !tokenTab }" :aria-current-value="tokenTab ? 'false' : 'page'"
+      >会话列表</RouterLink>
+      <RouterLink
+        data-testid="session-tab-tokens" :to="{ path: '/sessions', query: { ...filterQuery, tab: 'tokens' } }"
+        :class="{ active: tokenTab }" :aria-current-value="tokenTab ? 'page' : 'false'"
+      >Token 消耗</RouterLink>
+    </nav>
+    <p v-if="!tokenTab && loadError !== null" data-testid="sessions-load-error" class="error-bar">{{ loadError }}</p>
 
-    <section class="list">
+    <TokenUsagePanel v-if="tokenTab" />
+    <section v-else class="list">
       <div class="list-head">
         <label class="filter">
           流水线
@@ -667,11 +708,10 @@ function cliLabel(cli: CliId | null): string {
              （EventSource 原生自动重连，恢复后自动切回"实时"） -->
         <span data-testid="sessions-live" class="stream">{{ live ? '实时' : '非实时' }}</span>
       </div>
-      <div class="cf-list-meta"><span>{{ visibleSessions.length }} 条会话</span><button v-if="Object.keys(filterQuery).length" class="cf-button" type="button" @click="clearFilters">清除筛选</button></div>
+      <div class="cf-list-meta"><span>{{ sessionGroups.length }} 条会话</span><button v-if="Object.keys(filterQuery).length" class="cf-button" type="button" @click="clearFilters">清除筛选</button></div>
       <ul>
-        <li
-          v-for="s in pagedSessions"
-          :key="`${s.projectId ?? ''}:${s.id}`"
+        <li v-for="{ main: s, children } in pagedSessions" :key="sessionKey(s)">
+        <div
           data-testid="session-row"
           class="session-row"
           :class="{ 'is-selected': s.id === selectedId && (selectedProject === undefined || s.projectId === selectedProject) }"
@@ -687,9 +727,24 @@ function cliLabel(cli: CliId | null): string {
           <span data-testid="cli-badge" class="cli-badge">{{ cliLabel(s.cli) }}</span>
           <span class="started">{{ formatDateTime(s.startedAt) }}</span>
           <span data-testid="state-summary" class="summary">{{ summaryText(s.nodeStates) }}</span>
+        </div>
+        <div v-if="children.length" class="session-children">
+          <button type="button" data-testid="session-children-toggle" class="cf-button"
+            :aria-expanded="expandedGroups.has(sessionKey(s))" @click="toggleChildren(s)">
+            {{ expandedGroups.has(sessionKey(s)) ? '收起' : '展开' }} {{ children.length }} 个子会话
+          </button>
+          <ul v-if="expandedGroups.has(sessionKey(s))">
+            <li v-for="child in children" :key="sessionKey(child)">
+              <RouterLink :to="sessionLocation(child)" class="session-row child-session" data-testid="session-row">
+                <span>子会话</span><span class="id" :title="child.id">{{ child.id }}</span>
+                <StatusBadge :status="listStatus(child)" /><span class="started">{{ formatDateTime(child.startedAt) }}</span>
+              </RouterLink>
+            </li>
+          </ul>
+        </div>
         </li>
       </ul>
-      <nav v-if="visibleSessions.length" class="session-pagination" aria-label="会话列表分页">
+      <nav v-if="sessionGroups.length" class="session-pagination" aria-label="会话列表分页">
         <label>每页 <select v-model.number="pageSize" aria-label="每页会话数">
           <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} 条</option>
         </select></label>
@@ -737,6 +792,19 @@ function cliLabel(cli: CliId | null): string {
         >固化为流程</button>
       </header>
 
+      <p v-if="run !== null" class="hint session-tokens" data-testid="session-token-usage">
+        <template v-if="sessionTokens.requests">
+          <strong>{{ tokenFormat.format(sessionTokens.total) }} Token</strong>
+          · {{ tokenFormat.format(sessionTokens.requests) }} 次模型请求
+          · 未缓存输入 {{ tokenFormat.format(sessionTokens.input) }}
+          · 输出 {{ tokenFormat.format(sessionTokens.output) }}
+          · 缓存读取 {{ tokenFormat.format(sessionTokens.cacheRead) }}
+          · 缓存写入 {{ tokenFormat.format(sessionTokens.cacheWrite) }}
+          <template v-if="sessionTokens.reasoning !== null"> · 推理 {{ tokenFormat.format(sessionTokens.reasoning) }}</template>
+        </template>
+        <template v-else>暂无用量数据</template>
+      </p>
+
       <!-- 固化内联面板（非 window.prompt）：建议名 + sanitize 警告 + 确认。
            observedGraph 防护：SSE 快照突变（会话中途获得归属）时面板不悬空。 -->
       <div v-if="captureOpen && observedGraph !== null" data-testid="capture-panel" class="capture-panel">
@@ -763,43 +831,18 @@ function cliLabel(cli: CliId | null): string {
       </div>
 
       <div class="detail-body">
-        <details class="graph-panel">
+        <details class="graph-panel" @toggle="graphOpen = ($event.target as HTMLDetailsElement).open">
         <summary>查看流程图</summary>
         <div v-if="graph !== null" class="canvas-wrap" data-testid="session-canvas">
           <p v-if="inferredPipeline !== null" data-testid="inferred-hint" class="hint">
             画布按节点名反推 → {{ inferredPipeline }}
           </p>
-          <VueFlow
-            :nodes="flowNodes"
-            :edges="flowEdges"
-            :nodes-draggable="false"
-            :nodes-connectable="false"
-            :delete-key-code="null"
-            :min-zoom="0.1"
-            fit-view-on-init
-          >
-            <template #node-cf="nodeProps">
-              <FlowNode :data="nodeProps.data" :selected="nodeProps.selected" :status="statusOf(nodeProps.data.node.id)" />
-            </template>
-          </VueFlow>
+          <SessionGraph :key="canvasKey" :graph="graph" :states="run?.nodeStates ?? {}" :open="graphOpen" />
         </div>
         <!-- 观察流画布：与推断 DSL 画布互斥（推断命中显示 DSL 图，否则观察流） -->
         <div v-else-if="observedGraph !== null" class="canvas-wrap" data-testid="observe-canvas">
           <p class="canvas-title">观察到的流程</p>
-          <VueFlow
-            :nodes="observeFlowNodes"
-            :edges="observeFlowEdges"
-            :nodes-draggable="false"
-            :nodes-connectable="false"
-            :delete-key-code="null"
-            :min-zoom="0.1"
-            fit-view-on-init
-            @node-click="onObserveNodeClick"
-          >
-            <template #node-cf="nodeProps">
-              <FlowNode :data="nodeProps.data" :selected="nodeProps.selected" :status="statusOf(nodeProps.data.node.id)" />
-            </template>
-          </VueFlow>
+          <SessionGraph :key="canvasKey" :graph="observedGraph" :states="run?.nodeStates ?? {}" :open="graphOpen" @node-click="onObserveNodeClick" />
         </div>
         <div v-else class="degraded-wrap">
           <p v-if="degraded !== null" data-testid="session-degraded" class="warn-bar">
@@ -810,11 +853,11 @@ function cliLabel(cli: CliId | null): string {
         </details>
 
         <aside class="side">
-          <!-- 「正在做什么」：最新事件是 tool_start 即进行中，随 SSE 帧实时刷新 -->
+          <!-- 最近仍在执行的工具调用，随 SSE 帧实时刷新。 -->
           <section data-testid="now-doing" class="doing">
             <h3>正在做什么</h3>
             <p v-if="doing !== null" class="doing-line">
-              <span class="doing-tool">{{ doing.tool }}</span>
+              <span class="doing-tool">{{ doing.title }}</span>
               <span v-if="doing.detail !== ''" class="doing-detail">{{ doing.detail }}</span>
             </p>
             <p v-else class="hint">空闲——暂无进行中的工具调用</p>
@@ -862,24 +905,45 @@ function cliLabel(cli: CliId | null): string {
                   :key="row.i"
                   data-testid="timeline-row"
                   class="timeline-row"
-                  :class="{ 'is-live-event': recentEvents.some(({ start, end }) => row.i >= start && row.i < end) }"
-                  role="button"
-                  tabindex="0"
-                  @click="toggleEvent(row.i)"
-                  @keydown.enter="toggleEvent(row.i)"
+                   :class="{ 'is-live-event': recentEvents.some(({ start, end }) => (row.i >= start && row.i < end) || (row.finished && row.finished.i >= start && row.finished.i < end)) }"
+                   role="button"
+                   tabindex="0"
+                   :aria-expanded="expanded.has(row.i)"
+                   @click="toggleEvent(row.i)"
+                   @keydown.enter.prevent="toggleEvent(row.i)"
+                   @keydown.space.prevent="toggleEvent(row.i)"
                 >
                   <div class="timeline-line">
                     <span data-testid="timeline-ts" class="ts">{{ formatTs(row.e.ts) }}</span>
                     <span
                       data-testid="event-badge"
                       class="event-badge"
-                      :data-kind="row.e.event"
-                      :data-tool-kind="toolEventKind(row.e) ?? undefined"
-                    >{{ row.e.event }}</span>
-                    <span data-testid="timeline-node" class="node">{{ eventNode(row.e) }}</span>
-                  </div>
-                  <span v-if="eventMeta(row.e) !== null" data-testid="timeline-meta" class="meta">{{ eventMeta(row.e) }}</span>
-                  <pre v-if="expanded.has(row.i)" data-testid="event-json" class="event-json">{{ JSON.stringify(row.e, null, 2) }}</pre>
+                       :data-kind="row.e.event"
+                       :data-tool-kind="toolEventKind(row.e) ?? undefined"
+                       :data-outcome="row.label === '失败' ? 'failed' : row.label === '已完成' ? 'completed' : undefined"
+                     >{{ row.label }}</span>
+                     <span v-if="row.title !== null" data-testid="timeline-node" class="event-title">{{ row.title }}</span>
+                     <span v-if="row.duration !== undefined" class="event-duration">{{ formatCallDuration(row.duration) }}</span>
+                     <span aria-hidden="true" class="event-toggle">{{ expanded.has(row.i) ? '▾' : '▸' }}</span>
+                   </div>
+                   <span v-if="row.meta !== null" data-testid="timeline-meta" class="meta">{{ row.meta }}</span>
+                   <span v-if="row.exitCode !== undefined" class="meta">退出码 {{ row.exitCode }}</span>
+                   <div v-if="expanded.has(row.i)" class="event-details">
+                     <template v-if="row.e.event === 'tool_start' && row.e.command">
+                       <span>命令{{ row.e.command.length >= 200 ? '片段' : '' }}</span>
+                       <pre class="event-json">{{ row.e.command }}</pre>
+                     </template>
+                     <template v-if="row.e.event === 'tool_start' && row.e.path">
+                       <span>文件路径</span>
+                       <pre class="event-json">{{ row.e.path }}</pre>
+                     </template>
+                     <span>原始事件</span>
+                     <pre data-testid="event-json" class="event-json">{{ JSON.stringify(row.e, null, 2) }}</pre>
+                     <template v-if="row.finished">
+                       <span>结束事件</span>
+                       <pre v-for="(result, index) in row.finished.events" :key="index" data-testid="event-result-json" class="event-json">{{ JSON.stringify(result, null, 2) }}</pre>
+                     </template>
+                   </div>
                 </li>
               </ul>
             </template>
@@ -1284,6 +1348,7 @@ function cliLabel(cli: CliId | null): string {
   color: var(--cf-text-secondary);
 }
 .event-badge {
+  flex-shrink: 0;
   padding: 0 6px;
   border-radius: var(--cf-radius-pill);
   font-size: 10px;
@@ -1325,7 +1390,15 @@ function cliLabel(cli: CliId | null): string {
   background: var(--cf-tool-shell-bg);
   color: var(--cf-tool-shell);
 }
-/* 工具摘要行：tool_start 的 path/command（截断由写入方保证），超宽省略 */
+.event-badge[data-outcome='failed'] {
+  background: var(--cf-failed-strong-bg);
+  color: var(--cf-failed-strong);
+}
+.event-badge[data-outcome='completed'] {
+  background: var(--cf-success-strong-bg);
+  color: var(--cf-success-strong);
+}
+/* 工具摘要行显示目标或简短命令，超宽省略。 */
 .meta {
   display: block;
   margin: 2px 0 0;
@@ -1337,8 +1410,23 @@ function cliLabel(cli: CliId | null): string {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.timeline-row .node {
-  font-family: var(--cf-font-mono);
+.event-title {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.event-toggle {
+  margin-inline-start: auto;
+  color: var(--cf-text-secondary);
+}
+.event-duration {
+  flex-shrink: 0;
+  color: var(--cf-text-secondary);
+}
+.event-details {
+  padding: var(--cf-space-1) 6px var(--cf-space-2);
+  color: var(--cf-text-secondary);
+  font-size: 11px;
 }
 .event-json {
   margin: var(--cf-space-1) 0 0;
@@ -1348,8 +1436,8 @@ function cliLabel(cli: CliId | null): string {
   border-radius: var(--cf-radius-sm);
   font-size: 11px;
   line-height: 16px;
-  overflow-x: auto;
-  white-space: pre;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .hint {
   color: var(--cf-text-tertiary);
@@ -1368,20 +1456,28 @@ function cliLabel(cli: CliId | null): string {
   .timeline-row.is-live-event { animation: none; box-shadow: inset 2px 0 var(--cf-accent); }
 }
 .sessions .cf-page-head h1 { font-size: clamp(24px, 3vw, 34px); }
+.session-tabs { display: flex; flex-wrap: wrap; gap: 4px 10px; border-bottom: 1px solid var(--cf-border); }
+.session-tabs a { padding: 8px 12px; border-bottom: 2px solid transparent; color: var(--cf-text-secondary); font-size: 13px; text-decoration: none; }
+.session-tabs a:hover, .session-tabs a.active { color: var(--cf-accent); }
+.session-tabs a.active { border-bottom-color: var(--cf-accent); font-weight: 650; }
 .list, .detail, .doing, .files, .timeline, .graph-panel { background: var(--cf-surface); }
 .session-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--cf-border-soft); color: var(--cf-text-secondary); font-size: 13px; }
 .session-pagination select { margin-inline-start: 4px; min-height: 36px; border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); padding: 4px 8px; background: var(--cf-surface); color: var(--cf-text); font: inherit; }
 .list-head, .session-row, .detail-head { flex-wrap: wrap; }
 .session-row .id { overflow-wrap: anywhere; color: var(--cf-text-tertiary); font-family: var(--cf-font-mono); font-size: 12px; font-weight: 400; }
 .session-row .pipeline { font-weight: 650; }
+.session-children { padding: 3px 0 8px 18px; }
+.session-children > button { min-height: 28px; padding: 2px 8px; font-size: 12px; }
+.child-session { color: var(--cf-text-secondary); text-decoration: none; }
 .detail { min-height: 440px; }
 .detail-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; }
 .graph-panel { grid-column: 2; grid-row: 1; border: 1px solid var(--cf-border); border-radius: var(--cf-radius); min-width: 0; }
 .graph-panel summary, .files summary { padding: 10px 12px; cursor: pointer; font-size: 13px; font-weight: 650; }
-.canvas-wrap { height: 390px; }
+.canvas-wrap { height: 390px; display: flex; flex-direction: column; }
 .side { grid-column: 1; grid-row: 1; width: auto; min-width: 0; }
 .timeline { max-height: 480px; }
 .detail-head h2 { overflow-wrap: anywhere; }
+.session-tokens { margin: 0 0 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 850px) {
   .sessions.has-detail > .list { display: none; }
   .detail-body { display: flex; flex-direction: column; }

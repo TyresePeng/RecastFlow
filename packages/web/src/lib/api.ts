@@ -152,12 +152,14 @@ export type SkillsDeployRunResult = {
  */
 export type SessionSummary = {
   id: string
+  parentId?: string
   pipeline: string
   cli: CliId | null
   startedAt: number | null
   nodeStates: Record<string, NodeState>
   projectId?: string
   projectName?: string
+  projectRoot?: string
   status?: SessionStatus
   lastEventAt?: number | null
 }
@@ -336,6 +338,14 @@ export function getSkillUsage(filters: { days: string; projectId: string; cli: s
   return fetch(`/api/skill-usage?${query}`, { signal }).then(async response => {
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     return await response.json() as SkillUsage
+  })
+}
+
+export function getTokenUsage(filters: { days?: string; from?: string; to?: string; projectId: string; cli: string; model: string }, signal?: AbortSignal): Promise<import('@tyrese_guo_peng/recastflow-core').TokenUsageReport> {
+  const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => Boolean(value)))
+  return fetch(`/api/token-usage?${query}`, { signal }).then(async response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return await response.json() as import('@tyrese_guo_peng/recastflow-core').TokenUsageReport
   })
 }
 

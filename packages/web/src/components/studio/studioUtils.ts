@@ -118,7 +118,7 @@ export function changeGraphNodeType(node: GraphNode, type: NodeType): GraphNode 
 }
 
 /** 按最长路径分层；有环时退回稳定网格，布局本身不修改 DSL。 */
-export function dagLayout(graph: GraphData): GraphData {
+export function dagLayout(graph: GraphData, spacing?: { x: number; y: number }): GraphData {
   const next = cloneGraph(graph)
   const ids = next.nodes.map(node => node.id)
   const known = new Set(ids)
@@ -149,8 +149,8 @@ export function dagLayout(graph: GraphData): GraphData {
     const row = ranks.get(level) ?? 0
     ranks.set(level, row + 1)
     node.position = visited.size === ids.length
-      ? { x: 80 + level * 260, y: 80 + row * 160 }
-      : { x: 80 + (index % 4) * 220, y: 80 + level * 140 }
+      ? { x: 80 + level * (spacing?.x ?? 260), y: 80 + row * (spacing?.y ?? 160) }
+      : { x: 80 + (index % 4) * (spacing?.x ?? 220), y: 80 + level * (spacing?.y ?? 140) }
   })
   return next
 }
