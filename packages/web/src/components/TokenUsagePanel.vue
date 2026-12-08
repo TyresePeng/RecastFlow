@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { TokenUsageReport } from '@tyrese_guo_peng/recastflow-core'
+import type { TokenUsageReport } from '@recastflow/core'
 import { getHealth, getTokenUsage, listProjects, type ProjectSummary } from '../lib/api'
 
 const projects = ref<ProjectSummary[]>([])

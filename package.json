@@ -8,8 +8,8 @@
     "test": "pnpm -r build && vitest run",
     "build": "pnpm -r run build",
     "lint": "eslint .",
-    "e2e": "pnpm --filter @tyrese_guo_peng/recastflow-web exec playwright test",
-    "pack:release": "pnpm --filter @tyrese_guo_peng/recastflow... pack --recursive",
+    "e2e": "pnpm --filter @recastflow/web exec playwright test",
+    "pack:release": "pnpm --filter @recastflow/cli... pack --recursive",
     "verify:hooks": "node scripts/verify-hooks.mjs"
   },
   "devDependencies": {

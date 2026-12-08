@@ -17,7 +17,7 @@
  *   add 绿，create 文件全绿。
  */
 import { computed, ref, watch } from 'vue'
-import type { Target, ValidationIssue } from '@tyrese_guo_peng/recastflow-core'
+import type { Target, ValidationIssue } from '@recastflow/core'
 import {
   ApiError,
   deployPipeline,

@@ -34,8 +34,8 @@
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { CliId, NodeState, SessionEvent } from '@tyrese_guo_peng/recastflow-core'
-import { CLI_IDS, addTokenUsage, captureToPipeline, emptyTokenTotals, ID_PATTERN, loadPipeline } from '@tyrese_guo_peng/recastflow-core'
+import type { CliId, NodeState, SessionEvent } from '@recastflow/core'
+import { CLI_IDS, addTokenUsage, captureToPipeline, emptyTokenTotals, ID_PATTERN, loadPipeline } from '@recastflow/core'
 import type { NodeMouseEvent } from '@vue-flow/core'
 import { ApiError, createPipeline, getPipeline, listPipelines, type SessionSummary } from '../lib/api'
 import { listStatus } from '../lib/status'

@@ -1,5 +1,5 @@
 {
-  "name": "@tyrese_guo_peng/recastflow-web",
+  "name": "@recastflow/web",
   "version": "0.1.0",
   "license": "MIT",
   "private": true,
@@ -12,7 +12,7 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "@tyrese_guo_peng/recastflow-core": "workspace:*",
+    "@recastflow/core": "workspace:*",
     "@codemirror/lang-yaml": "^6.1.3",
     "@codemirror/lint": "^6.8.5",
     "@codemirror/search": "^6.5.11",
@@ -26,7 +26,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@tyrese_guo_peng/recastflow-server": "workspace:*",
+    "@recastflow/server": "workspace:*",
     "@playwright/test": "1.58.0",
     "@vitejs/plugin-vue": "^5.2.0",
     "@vue/test-utils": "^2.4.0",

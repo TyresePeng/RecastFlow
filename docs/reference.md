@@ -22,11 +22,24 @@
 要求：Node.js ≥ 22.16.0。无需克隆仓库或构建前端。
 
 ```bash
-npm install -g @tyrese_guo_peng/recastflow --ignore-scripts
+npm install -g @recastflow/cli --ignore-scripts
 recastflow ui
 ```
 
-`--ignore-scripts` 跳过安装时的全局绑定。要观察当前项目，先运行 `recastflow observe --targets claude-code`（OpenCode 改用 `--targets opencode`），再启动新会话。完整上手指南见 [CLI 包说明](../packages/cli/README.md) 和 [npm 包页面](https://www.npmjs.com/package/@tyrese_guo_peng/recastflow)。
+`--ignore-scripts` 跳过安装时的全局绑定。要观察当前项目，先运行 `recastflow observe --targets claude-code`（OpenCode 改用 `--targets opencode`），再启动新会话。完整上手指南见 [CLI 包说明](../packages/cli/README.md) 和 [npm 包页面](https://www.npmjs.com/package/@recastflow/cli)。
+
+#### 从旧包迁移后页面返回 404
+
+从 `@tyrese_guo_peng/recastflow` 迁移时，请先卸载旧 npm 包，再安装 `@recastflow/cli`。两者提供同名命令，卸载会保留 `.caesarflow` 中的会话记录和流水线。
+
+安装 `1.0.0` 后运行 `recastflow ui --global`。它会刷新已有的全局绑定，并在确认进程归属后切换仍在运行的旧后台。打开终端打印的地址，`/api/health` 应显示 `version: "1.0.0"` 和 `scope: "global"`。
+
+若仍使用 `0.2.0`，已运行的全局后台可能还在从旧包目录读取网页文件。先执行 `recastflow bind --global` 更新后台入口。如果只绑定过 OpenCode 或 Claude Code，请加原有的 `--targets`。
+
+- macOS 全局自启用户可运行 `launchctl kickstart -k "gui/$(id -u)/com.caesarflow.service"`。如果服务是手动启动的，可以重启电脑来结束旧进程。
+- Windows 可以重启电脑，让更新后的后台入口重新启动。若已确认旧地址 `/api/health` 返回的 `scope` 为 `global`，也可以在 PowerShell 用 `Stop-Process -Id <pid>` 停止该 RecastFlow 进程，`<pid>` 替换为响应里的当前 PID。
+
+重启后台后运行 `recastflow ui --global`，打开终端打印的地址。
 
 ### 从源码运行
 
@@ -164,7 +177,7 @@ OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4317/api/token-usage/otlp/v1/l
 观察会话 → pipeline 草稿的闭环（Sessions 详情页「固化为流程」按钮）：
 
 1. **观察**：`recastflow observe` 后任意 CLI 会话的节点/工具流实时上图；
-2. **固化**：前端直调 `captureToPipeline`（@tyrese_guo_peng/recastflow-core 纯函数）从事件流反推草稿 yaml（main command 链头 + subagent 首现线性链；节点名不合规自动 sanitize 并出 warning）→ POST `/api/pipelines` 落草稿；
+2. **固化**：前端直调 `captureToPipeline`（`@recastflow/core` 纯函数）从事件流反推草稿 yaml（main command 链头 + subagent 首现线性链；节点名不合规自动 sanitize 并出 warning）→ POST `/api/pipelines` 落草稿；
 3. **编排**：跳转画布编辑草稿——加 gate（人工审批卡点）、补 template/配技能、调 targets；
 4. **部署**：Deploy 抽屉正常部署，后续按规范编排运行。
 
@@ -215,8 +228,8 @@ recastflow ui        # 或 node packages/cli/dist/index.js ui --no-open
 
 ```bash
 pnpm build                                                       # e2e 需要 web dist 与各包构建产物
-pnpm --filter @tyrese_guo_peng/recastflow-web exec playwright install chromium   # 首次运行安装浏览器（缓存在 ~/Library/Caches/ms-playwright）
-pnpm --filter @tyrese_guo_peng/recastflow-web exec playwright test               # 或在 web 包内 pnpm e2e
+pnpm --filter @recastflow/web exec playwright install chromium   # 首次运行安装浏览器（缓存在 ~/Library/Caches/ms-playwright）
+pnpm --filter @recastflow/web exec playwright test               # 或在 web 包内 pnpm e2e
 ```
 
 globalSetup 自管生命周期：mkdtemp 临时项目（demo pipeline 夹具）+ 真实 `buildServer`（webDist=dist）listen `127.0.0.1` 随机端口，teardown 关闭并清理。事件模拟为直写 `.caesarflow/sessions/*.jsonl`，走真实 chokidar→SSE 链路。
@@ -348,14 +361,14 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
 
 ```
 packages/
-  core/       @tyrese_guo_peng/recastflow-core    DSL schema、图校验、加载器、会话模型（tool 事件）、adapter 契约 + topoOrder + 通用 diff/deploy/backup/rollback + 观察固化 captureToPipeline（纯逻辑，无 IO）
-  adapters/   @tyrese_guo_peng/recastflow-adapters  claude-code / opencode 编译器 + hooks v2 全量工具遥测 + 内置模板（4 套 pipeline / 13 agent / skills）+ 技能本地化 + detect + 契约测试
-  cli/        @tyrese_guo_peng/recastflow     recastflow 命令行入口（bin: recastflow；含 observe 命令）
-  server/     @tyrese_guo_peng/recastflow-server  fastify REST（pipelines/sessions/skills）+ chokidar 会话聚合 + SSE 实时推送
-  web/        @tyrese_guo_peng/recastflow-web     Vue 3 + Vue Flow 画布（含观察流画布、技能库、固化为流程）
+  core/       @recastflow/core      DSL schema、图校验、加载器、会话模型（tool 事件）、adapter 契约 + topoOrder + 通用 diff/deploy/backup/rollback + 观察固化 captureToPipeline（纯逻辑，无 IO）
+  adapters/   @recastflow/adapters  claude-code / opencode 编译器 + hooks v2 全量工具遥测 + 内置模板（4 套 pipeline / 13 agent / skills）+ 技能本地化 + detect + 契约测试
+  cli/        @recastflow/cli       recastflow 命令行入口（bin: recastflow；含 observe 命令）
+  server/     @recastflow/server    fastify REST（pipelines/sessions/skills）+ chokidar 会话聚合 + SSE 实时推送
+  web/        @recastflow/web       Vue 3 + Vue Flow 画布（含观察流画布、技能库、固化为流程）
 ```
 
-下游包只允许从 `@tyrese_guo_peng/recastflow-core` 的 barrel 导入（公共 API surface 有契约测试钉住）。
+下游包只允许从 `@recastflow/core` 的 barrel 导入（公共 API surface 有契约测试钉住）。
 
 ## 开发
 
@@ -378,7 +391,7 @@ pnpm -r test   # 按包跑测试
 pnpm run pack:release --pack-destination ./release
 ```
 
-该命令打包 `core`、`adapters`、`server` 和 `cli`；服务端 tarball 自带 Web 工作台，四个 tarball 都带许可证。首次发布前可把四个 tarball 一起交给 `npm install -g --ignore-scripts` 试装。验证后，用有 `@tyrese_guo_peng` scope 发布权限的 npm 账号按 `core` → `adapters` → `server` → `cli` 的顺序 `npm publish <tarball> --access public`。发布后单独安装 CLI 即可，无需手动安装其余包。
+该命令打包 `@recastflow/core`、`@recastflow/adapters`、`@recastflow/server` 和 `@recastflow/cli`。服务端 tarball 自带 Web 工作台，四个 tarball 都带许可证。首次发布前可把四个 tarball 一起交给 `npm install -g --ignore-scripts` 试装。验证后，用有 `@recastflow` 组织发布权限的 npm 账号按 `core` → `adapters` → `server` → `cli` 的顺序执行 `npm publish <tarball> --access public`。发布后单独安装 CLI 即可，无需手动安装其余包。
 
 npm 包页面的正文来自 [`packages/cli/README.md`](../packages/cli/README.md)。更新正文或包元数据后，需要发布新的 CLI 版本才会反映到 npm 页面。先用 `npm publish <tarball> --access public --tag next` 逐个发布，确认仅安装 CLI 的确可使用新版工作台，再用 `npm dist-tag add <package>@<version> latest` 按依赖顺序提升标签。
 

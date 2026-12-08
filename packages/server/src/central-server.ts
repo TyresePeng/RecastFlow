@@ -12,7 +12,7 @@ import {
   ID_PATTERN,
   loadPipeline,
   sessionLastEventAt,
-} from '@tyrese_guo_peng/recastflow-core'
+} from '@recastflow/core'
 import type {
   CliId,
   CompiledFile,
@@ -22,7 +22,7 @@ import type {
   SessionStatus,
   Target,
   ValidationIssue,
-} from '@tyrese_guo_peng/recastflow-core'
+} from '@recastflow/core'
 import {
   ADAPTERS,
   BUILTIN_AGENT_TEMPLATES,
@@ -40,8 +40,8 @@ import {
   syncOpencodeBootstrap,
   toUserScope,
   writeBootstrapState,
-} from '@tyrese_guo_peng/recastflow-adapters'
-import type { DeployPlan, GitHubSource } from '@tyrese_guo_peng/recastflow-adapters'
+} from '@recastflow/adapters'
+import type { DeployPlan, GitHubSource } from '@recastflow/adapters'
 import {
   discoverGitHubSkills,
   githubTokenFromEnv,

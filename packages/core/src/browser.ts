@@ -1,5 +1,5 @@
 /**
- * @file @tyrese_guo_peng/recastflow-core 的浏览器侧入口（不含 deploy）：web 画台的 vite
+ * @file @recastflow/core 的浏览器侧入口（不含 deploy）：web 画台的 vite
  * 构建/开发消费本入口——deploy.ts 依赖 node:fs/node:path，浏览器产物一旦
  * 拖入即构建失败（named import 落在 vite 的 browser-external 空桩上）。
  *

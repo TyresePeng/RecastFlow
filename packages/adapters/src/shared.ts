@@ -19,8 +19,8 @@
  * 与后续 adapter 复用。
  */
 import { execFile } from 'node:child_process'
-import type { NormalizedPipelineEdge, Pipeline, PipelineNode } from '@tyrese_guo_peng/recastflow-core'
-import { normalizeEdge, topoOrder } from '@tyrese_guo_peng/recastflow-core'
+import type { NormalizedPipelineEdge, Pipeline, PipelineNode } from '@recastflow/core'
+import { normalizeEdge, topoOrder } from '@recastflow/core'
 
 /** 产物根目录约定：所有编译出的节点产物都落在该目录下。 */
 export const ARTIFACT_ROOT = 'docs/recastflow'

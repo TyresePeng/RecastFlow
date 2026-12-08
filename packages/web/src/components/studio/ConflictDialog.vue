@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ID_PATTERN } from '@tyrese_guo_peng/recastflow-core'
+import { ID_PATTERN } from '@recastflow/core'
 import { diffLines } from '../../lib/diff'
 import type { SaveConflict } from './studioUtils'
 

@@ -2,7 +2,7 @@
  * vite 构建配置。
  *
  * - plugin-vue：编译 .vue 单文件组件。
- * - resolve.alias：@tyrese_guo_peng/recastflow-core 改道到不含 deploy（node:fs/path）的
+ * - resolve.alias：@recastflow/core 改道到不含 deploy（node:fs/path）的
  *   browser barrel TS 源——Plan 4 锁定决策"web 消费 core TS 源（免构建
  *   产物）"，且浏览器产物绝不能拖入 core 的 node 侧模块。类型侧不受影响
  *   （vue-tsc 仍读 dist/index.d.ts）。
@@ -18,7 +18,7 @@ export default defineConfig({
   plugins: [vue()],
   resolve: {
     alias: {
-      '@tyrese_guo_peng/recastflow-core': fileURLToPath(new URL('../core/src/browser.ts', import.meta.url)),
+      '@recastflow/core': fileURLToPath(new URL('../core/src/browser.ts', import.meta.url)),
     },
   },
   server: {

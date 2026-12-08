@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { projectIdForRoot } from '@tyrese_guo_peng/recastflow-core'
-import type { CliId } from '@tyrese_guo_peng/recastflow-core'
+import { projectIdForRoot } from '@recastflow/core'
+import type { CliId } from '@recastflow/core'
 import { buildServer } from '../src/server.js'
 
 type Fixture = {

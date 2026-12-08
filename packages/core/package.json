@@ -1,6 +1,6 @@
 {
-  "name": "@tyrese_guo_peng/recastflow-core",
-  "version": "0.2.0",
+  "name": "@recastflow/core",
+  "version": "1.0.0",
   "license": "MIT",
   "engines": { "node": ">=22.16.0" },
   "files": ["dist", "LICENSE", "THIRD_PARTY_NOTICES.md"],

@@ -2,8 +2,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
-import type { Pipeline, Target } from '@tyrese_guo_peng/recastflow-core'
+import { loadPipeline } from '@recastflow/core'
+import type { Pipeline, Target } from '@recastflow/core'
 import { CLAUDE_SETTINGS_PATH, claudeCodeAdapter, opencodeAdapter } from '../src/index.js'
 import { installObservers, planObservers } from '../src/flow.js'
 

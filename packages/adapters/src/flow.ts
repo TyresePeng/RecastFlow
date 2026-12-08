@@ -26,8 +26,8 @@
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { CompiledFile, FileDiff, Pipeline, Target, ValidationIssue } from '@tyrese_guo_peng/recastflow-core'
-import { deployFiles, diffCompiled, loadPipeline, TARGETS } from '@tyrese_guo_peng/recastflow-core'
+import type { CompiledFile, FileDiff, Pipeline, Target, ValidationIssue } from '@recastflow/core'
+import { deployFiles, diffCompiled, loadPipeline, TARGETS } from '@recastflow/core'
 import { CLAUDE_SETTINGS_PATH, mergeClaudeSettings, observerArtifacts as claudeObserverArtifacts } from './claude-code.js'
 import { observerArtifacts as opencodeObserverArtifacts } from './opencode.js'
 import { ADAPTERS } from './registry.js'

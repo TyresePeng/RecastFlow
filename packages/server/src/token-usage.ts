@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { addTokenUsage, emptyTokenTotals, tokenUsageEventSchema } from '@tyrese_guo_peng/recastflow-core'
-import type { CliId, TokenUsageEvent, TokenUsageReport } from '@tyrese_guo_peng/recastflow-core'
+import { addTokenUsage, emptyTokenTotals, tokenUsageEventSchema } from '@recastflow/core'
+import type { CliId, TokenUsageEvent, TokenUsageReport } from '@recastflow/core'
 import type { ProjectSession } from './central.js'
 
 const DAY = 86_400_000

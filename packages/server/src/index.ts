@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @file @tyrese_guo_peng/recastflow-server 独立启动入口。仅 listen 127.0.0.1（本地回环）——
+ * @file @recastflow/server 独立启动入口。仅 listen 127.0.0.1（本地回环）——
  * REST 无鉴权且 deploy 会真实写盘，绝不暴露公网。日常入口是 cli `ui` 命令
  * （Task 5）；本文件供 `node packages/server/dist/index.js` 直启调试。
  * CAESARFLOW_PROJECT_ROOT 指定项目根（缺省 cwd），CAESARFLOW_PORT 缺省 4317。

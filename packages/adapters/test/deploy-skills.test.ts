@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { rollbackLast } from '@tyrese_guo_peng/recastflow-core'
+import { rollbackLast } from '@recastflow/core'
 import { deploySkills, planSkillsDeploy } from '../src/flow.js'
 import { LOCAL_SKILLS_DIR, skillArtifactPath } from '../src/templates.js'
 

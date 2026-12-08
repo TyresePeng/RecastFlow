@@ -7,7 +7,7 @@ if (manifest.private || !manifest.main || !existsSync(manifest.main)) {
   throw new Error('Build the public packages with pnpm build before packing')
 }
 
-if (manifest.name === '@tyrese_guo_peng/recastflow-server') {
+if (manifest.name === '@recastflow/server') {
   const webDist = new URL('../packages/web/dist/', import.meta.url)
   if (!existsSync(new URL('index.html', webDist))) {
     throw new Error('Build the Web workbench with pnpm build before packing the server')

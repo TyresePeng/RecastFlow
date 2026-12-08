@@ -9,11 +9,13 @@
 Requires **Node.js 22.16.0 or later**. The browser workbench is included through the package's dependencies; no source build is needed.
 
 ```bash
-npm install -g @tyrese_guo_peng/recastflow --ignore-scripts
+npm install -g @recastflow/cli --ignore-scripts
 recastflow --help
 ```
 
 `--ignore-scripts` skips the install hook so you can choose where to enable monitoring. Without it, an interactive global install can bind monitoring to your user-level CLI configuration.
+
+If you are switching from the previous npm package, uninstall it before installing `@recastflow/cli`. Open the global workbench with `recastflow ui --global` to refresh an existing binding and replace an outdated background service. [Migration steps](https://github.com/TyresePeng/RecastFlow/blob/main/docs/reference.md#从旧包迁移后页面返回-404)
 
 ## Watch a session
 

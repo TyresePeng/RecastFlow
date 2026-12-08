@@ -12,8 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { defineComponent, h } from 'vue'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { ApiError, createPipeline, getHealth, getPipeline, getTokenUsage, listPipelines, listProjects, listSessions, type PipelineDetail, type PipelineSummary, type SessionSummary } from '../lib/api'
-import { captureToPipeline } from '@tyrese_guo_peng/recastflow-core'
-import type { SessionRun } from '@tyrese_guo_peng/recastflow-core'
+import { captureToPipeline } from '@recastflow/core'
+import type { SessionRun } from '@recastflow/core'
 import { useToast } from '../composables/useToast'
 import Sessions from './Sessions.vue'
 

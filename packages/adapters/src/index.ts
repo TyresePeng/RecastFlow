@@ -1,5 +1,5 @@
 /**
- * @file @tyrese_guo_peng/recastflow-adapters 公共 barrel：下游包（cli/server）的唯一导入面。
+ * @file @recastflow/adapters 公共 barrel：下游包（cli/server）的唯一导入面。
  *
  * 刻意白名单（非 export *）：只放行"下游要消费"的稳定 API——
  * - 适配器实例与注册表：编译调度按 target 取 adapter（registry.ADAPTERS）

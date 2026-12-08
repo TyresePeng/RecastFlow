@@ -1,7 +1,7 @@
 /**
  * observe 命令端到端（运行构建后的 CLI）。
  *
- * 前置条件：cli e2e 经包 main 解析依赖 @tyrese_guo_peng/recastflow-adapters 的 **dist 产物**——
+ * 前置条件：cli e2e 经包 main 解析依赖 @recastflow/adapters 的 **dist 产物**——
  * 改 adapters 源码后须先 `pnpm build` 再跑本文件（根 `pnpm test` 的
  * `pnpm -r build && vitest run` 已保证顺序；全新 clone 直接单包跑会假失败）。
  */

@@ -20,7 +20,7 @@ README 的[产品图览](../README.md#产品图览)使用独立的演示数据�
 
 ```bash
 pnpm build
-pnpm --filter @tyrese_guo_peng/recastflow-web exec playwright install chromium
+pnpm --filter @recastflow/web exec playwright install chromium
 node scripts/capture-readme.mjs
 ```
 

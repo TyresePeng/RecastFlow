@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { artifactPath, renderFrontmatter, flowSection, entryCommand } from '../src/shared.js'
-import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
+import type { Pipeline } from '@recastflow/core'
 
 const p: Pipeline = {
   apiVersion: 'caesarflow/v1', name: 'demo', targets: ['claude-code'],

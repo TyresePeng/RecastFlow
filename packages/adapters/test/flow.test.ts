@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
-import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
+import { loadPipeline } from '@recastflow/core'
+import type { Pipeline } from '@recastflow/core'
 import { executePlans, makeDeployFlow, planDeploy } from '../src/flow.js'
 
 const here = fileURLToPath(new URL('.', import.meta.url))

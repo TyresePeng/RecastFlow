@@ -1,4 +1,4 @@
-import type { CliAdapter, Target } from '@tyrese_guo_peng/recastflow-core'
+import type { CliAdapter, Target } from '@recastflow/core'
 import { claudeCodeAdapter } from './claude-code.js'
 import { opencodeAdapter } from './opencode.js'
 

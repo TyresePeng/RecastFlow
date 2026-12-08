@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ID_PATTERN, NODE_TYPES, type NodeType } from '@tyrese_guo_peng/recastflow-core'
+import { ID_PATTERN, NODE_TYPES, type NodeType } from '@recastflow/core'
 import type { Templates } from '../../lib/api'
 import type { GraphNode } from '../../lib/graph'
 import type { StudioIssue } from './studioUtils'

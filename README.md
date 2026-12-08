@@ -4,7 +4,7 @@
 
 RecastFlow 是面向 **Claude Code** 和 **OpenCode** 的本地工作台。当你同时开着几个 Agent，一边改代码、一边跑测试时，你可以在一个页面里找到正在跑、失败或等确认的会话，点进去看命令结果和涉及的文件。如果某次任务跑得很顺，还能把观察到的步骤转成流程草稿，补上检查和人工评审，再部署回熟悉的 CLI。
 
-[![npm](https://img.shields.io/npm/v/@tyrese_guo_peng/recastflow?label=npm)](https://www.npmjs.com/package/@tyrese_guo_peng/recastflow) [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE) · [English](README.en.md) · [文档](docs/README.md)
+[![npm](https://img.shields.io/npm/v/@recastflow/cli?label=npm)](https://www.npmjs.com/package/@recastflow/cli) [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE) · [English](README.en.md) · [文档](docs/README.md)
 
 [两分钟上手](#两分钟上手) · [产品图览](#产品图览) · [常见用法](#常见用法)
 
@@ -28,7 +28,7 @@ RecastFlow 是面向 **Claude Code** 和 **OpenCode** 的本地工作台。当�
 **先观察一个项目。** 在项目目录里执行：
 
 ```bash
-npm install -g @tyrese_guo_peng/recastflow --ignore-scripts
+npm install -g @recastflow/cli --ignore-scripts
 recastflow observe --targets claude-code
 recastflow ui
 ```
@@ -36,6 +36,8 @@ recastflow ui
 用 OpenCode 时把 `claude-code` 换成 `opencode`。`--ignore-scripts` 跳过安装时的全局绑定，由你选择从哪个项目开始观察。保持工作台运行，在另一个终端里打开该项目的新 CLI 会话，让 Agent 做个小任务，比如「找出测试入口并运行测试」，然后回到 **运行会话** 看它的进展。
 
 **想看多个项目或 Token 看板？** 运行 `recastflow bind --global` 和 `recastflow ui --global`，再重启 CLI。OpenCode 由全局插件采集用量；Claude Code 需要另配本地 OpenTelemetry。[全局模式](docs/reference.md#全局安装与自动监控一次安装) · [Token 采集配置](docs/reference.md#token-消耗)
+
+从旧 npm 包迁移到 `1.0.0` 后，运行 `recastflow ui --global` 即可切换到新后台。[迁移步骤](docs/reference.md#从旧包迁移后页面返回-404)
 
 ## 产品图览
 

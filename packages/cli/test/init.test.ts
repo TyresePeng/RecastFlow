@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
-import { BUILTIN_PIPELINES } from '@tyrese_guo_peng/recastflow-adapters'
+import { loadPipeline } from '@recastflow/core'
+import { BUILTIN_PIPELINES } from '@recastflow/adapters'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

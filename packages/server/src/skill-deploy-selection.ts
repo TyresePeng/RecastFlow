@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { BUILTIN_SKILLS, LOCAL_SKILLS_DIR } from '@tyrese_guo_peng/recastflow-adapters'
-import { ID_PATTERN } from '@tyrese_guo_peng/recastflow-core'
+import { BUILTIN_SKILLS, LOCAL_SKILLS_DIR } from '@recastflow/adapters'
+import { ID_PATTERN } from '@recastflow/core'
 
 type Selection = { names: string[] } | { status: 400 | 404; error: string }
 

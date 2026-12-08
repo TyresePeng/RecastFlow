@@ -1,6 +1,6 @@
 {
-  "name": "@tyrese_guo_peng/recastflow-server",
-  "version": "0.2.0",
+  "name": "@recastflow/server",
+  "version": "1.0.0",
   "license": "MIT",
   "engines": { "node": ">=22.16.0" },
   "files": ["dist", "LICENSE", "THIRD_PARTY_NOTICES.md"],
@@ -18,8 +18,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@tyrese_guo_peng/recastflow-adapters": "workspace:*",
-    "@tyrese_guo_peng/recastflow-core": "workspace:*",
+    "@recastflow/adapters": "workspace:*",
+    "@recastflow/core": "workspace:*",
     "@fastify/static": "^11.0.0",
     "chokidar": "^4.0.3",
     "fastify": "^5.12.8",

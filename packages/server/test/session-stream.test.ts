@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { ServerResponse } from 'node:http'
-import { applyEvent, emptyRun, type SessionEvent } from '@tyrese_guo_peng/recastflow-core'
+import { applyEvent, emptyRun, type SessionEvent } from '@recastflow/core'
 import { expect, it, vi } from 'vitest'
 import { streamSession } from '../src/session-stream.js'
 

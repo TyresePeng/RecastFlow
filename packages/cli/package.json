@@ -1,6 +1,6 @@
 {
-  "name": "@tyrese_guo_peng/recastflow",
-  "version": "0.2.0",
+  "name": "@recastflow/cli",
+  "version": "1.0.0",
   "description": "Local workbench for Claude Code and OpenCode: watch live coding sessions, turn them into reusable YAML workflows, and deploy native CLI configuration.",
   "keywords": ["claude-code", "opencode", "ai-coding", "coding-agents", "workflow", "workflow-visualization", "session-monitoring", "yaml"],
   "repository": { "type": "git", "url": "git+https://github.com/TyresePeng/RecastFlow.git", "directory": "packages/cli" },
@@ -22,9 +22,9 @@
     "postinstall": "node scripts/postinstall.mjs"
   },
   "dependencies": {
-    "@tyrese_guo_peng/recastflow-adapters": "workspace:*",
-    "@tyrese_guo_peng/recastflow-core": "workspace:*",
-    "@tyrese_guo_peng/recastflow-server": "workspace:*",
+    "@recastflow/adapters": "workspace:*",
+    "@recastflow/core": "workspace:*",
+    "@recastflow/server": "workspace:*",
     "@clack/prompts": "^1.9.0",
     "commander": "^12.0.0",
     "yaml": "^2.9.1"

@@ -16,7 +16,7 @@
  * - 卡片点击 → 编排器路由 /pipelines/:name；卡片内操作 @click.stop 不冒泡。
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { ID_PATTERN } from '@tyrese_guo_peng/recastflow-core'
+import { ID_PATTERN } from '@recastflow/core'
 import { useRoute, useRouter } from 'vue-router'
 import { parse, stringify } from 'yaml'
 import {

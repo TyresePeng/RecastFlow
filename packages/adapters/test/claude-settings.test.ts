@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
-import type { Pipeline } from '@tyrese_guo_peng/recastflow-core'
+import { loadPipeline } from '@recastflow/core'
+import type { Pipeline } from '@recastflow/core'
 import { CLAUDE_SETTINGS_PATH, claudeCodeAdapter, mergeClaudeSettings } from '../src/claude-code.js'
 import { executePlans, planDeploy } from '../src/flow.js'
 

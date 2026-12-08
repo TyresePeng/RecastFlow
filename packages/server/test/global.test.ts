@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SERVER_VERSION } from '../src/version.js'
 import {
   ensureGlobalService,
   globalServicePaths,
@@ -178,5 +179,49 @@ describe('global service lifecycle', () => {
     const restarted = await ensureGlobalService({ dataRoot, entry })
     spawnedPids.add(restarted.pid)
     expect(restarted.startedAt).not.toBe(runtime.startedAt)
+  })
+
+  it.each([
+    { version: '0.1.0', pageStatus: 200 },
+    { version: SERVER_VERSION, pageStatus: 404 },
+  ])('replaces an owned global service at the same address (version $version, page $pageStatus)', { timeout: 15_000 }, async ({ version, pageStatus }) => {
+    const paths = globalServicePaths(dataRoot)
+    const script = `
+      const { createServer } = require('node:http')
+      const { writeFileSync } = require('node:fs')
+      const [runtimeFile, lockFile, version, pageStatus] = process.argv.slice(1)
+      const identity = { pid: process.pid, startedAt: new Date().toISOString() }
+      const server = createServer((req, reply) => {
+        if (req.url === '/api/health') {
+          reply.setHeader('Content-Type', 'application/json')
+          return reply.end(JSON.stringify({ ok: true, pid: process.pid, version, scope: 'global' }))
+        }
+        reply.writeHead(Number(pageStatus), { 'Content-Type': 'text/html' }).end('<html></html>')
+      })
+      server.listen(0, '127.0.0.1', () => {
+        writeFileSync(lockFile, JSON.stringify(identity))
+        writeFileSync(runtimeFile, JSON.stringify({ ...identity, port: server.address().port, version }))
+      })
+    `
+    const old = spawn(process.execPath, ['-e', script, paths.runtime, paths.lock, version, String(pageStatus)], { stdio: 'ignore' })
+    spawnedPids.add(old.pid!)
+    await poll(() => existsSync(paths.runtime))
+    const { port } = JSON.parse(readFileSync(paths.runtime, 'utf8')) as { port: number }
+    const options = { dataRoot, refreshWorkbench: true }
+    if (pageStatus === 404) {
+      const lock = readFileSync(paths.lock, 'utf8')
+      writeFileSync(paths.lock, JSON.stringify({ pid: old.pid, startedAt: 'foreign lock' }))
+      await expect(ensureGlobalService(options)).rejects.toThrow('Cannot verify ownership')
+      expect(alive(old.pid!)).toBe(true)
+      writeFileSync(paths.lock, lock)
+    }
+    const runtime = await ensureGlobalService(options)
+    spawnedPids.add(runtime.pid)
+    expect(runtime.pid).not.toBe(old.pid)
+    expect(runtime.version).toBe(SERVER_VERSION)
+    expect(runtime.port).toBe(port)
+    expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200)
+    expect((await fetch(`http://127.0.0.1:${port}/api/token-usage?days=7`)).status).toBe(200)
+    expect(await ensureGlobalService(options)).toEqual(runtime)
   })
 })

@@ -48,6 +48,7 @@ export type EnsureGlobalServiceOptions = {
   dataRoot?: string
   entry?: string
   timeoutMs?: number
+  refreshWorkbench?: boolean
 }
 
 const activeServices = new Map<string, GlobalService>()
@@ -139,8 +140,8 @@ async function healthy(runtime: RuntimeInfo): Promise<boolean> {
       signal: AbortSignal.timeout(500),
     })
     if (!response.ok) return false
-    const body = await response.json() as { ok?: unknown; pid?: unknown }
-    return body.ok === true && body.pid === runtime.pid
+    const body = await response.json() as { ok?: unknown; pid?: unknown; scope?: unknown; version?: unknown }
+    return body.ok === true && body.pid === runtime.pid && body.scope === 'global' && body.version === runtime.version
   } catch {
     return false
   }
@@ -262,22 +263,66 @@ async function waitForRuntime(file: string, child: ChildProcess | undefined, tim
   throw new Error('global service did not become healthy before timeout')
 }
 
+async function servesWorkbench(runtime: RuntimeInfo): Promise<boolean> {
+  if (runtime.version !== SERVER_VERSION) return false
+  try {
+    const response = await fetch(`http://127.0.0.1:${runtime.port}/`, { signal: AbortSignal.timeout(1500) })
+    const html = response.ok && response.headers.get('content-type')?.includes('text/html') === true
+    await response.body?.cancel()
+    return html
+  } catch {
+    return false
+  }
+}
+
+async function stopOwnedRuntime(paths: ReturnType<typeof globalServicePaths>, runtime: RuntimeInfo, timeoutMs: number): Promise<void> {
+  const lock = readJson(paths.lock)
+  if (!validIdentity(lock) || lock.pid !== runtime.pid || lock.startedAt !== runtime.startedAt || runtime.pid === process.pid) {
+    throw new Error('Cannot verify ownership of the global workbench. Stop the old RecastFlow service and run ui --global again.')
+  }
+  try {
+    process.kill(runtime.pid, 'SIGTERM')
+  } catch (error: unknown) {
+    if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ESRCH') throw error
+  }
+  const deadline = Date.now() + timeoutMs
+  while (processAlive(runtime.pid)) {
+    if (Date.now() >= deadline) throw new Error('The old RecastFlow service did not stop. Stop it and run ui --global again.')
+    await sleep(50)
+  }
+  removeIfIdentity(paths.runtime, runtime)
+  removeIfIdentity(paths.lock, runtime)
+}
+
 /** detached 懒启动：已有健康实例直接复用，否则让子进程自管锁与端口回退。 */
 export async function ensureGlobalService(options: EnsureGlobalServiceOptions = {}): Promise<RuntimeInfo> {
   const paths = globalServicePaths(options.dataRoot)
   const active = activeServices.get(paths.dataRoot)
   if (active !== undefined) return active.runtime
+  const timeoutMs = options.timeoutMs ?? 5000
+  if (options.refreshWorkbench && findWebDist() === undefined) {
+    throw new Error('The installed RecastFlow package is missing the web workbench.')
+  }
   const existing = await healthyRuntime(paths.runtime)
-  if (existing !== undefined) return existing
-
-  const existingLock = readJson(paths.lock)
-  if (validIdentity(existingLock) && existingLock.pid !== process.pid && processAlive(existingLock.pid)) {
-    return waitForRuntime(paths.runtime, undefined, options.timeoutMs ?? 5000)
+  if (existing !== undefined) {
+    if (!options.refreshWorkbench || await servesWorkbench(existing)) return existing
+    await stopOwnedRuntime(paths, existing, timeoutMs)
   }
 
+  const existingLock = readJson(paths.lock)
+  const starting = validIdentity(existingLock) && existingLock.pid !== process.pid && processAlive(existingLock.pid)
+  const runtime = starting
+    ? await waitForRuntime(paths.runtime, undefined, timeoutMs)
+    : await spawnGlobalService(paths, options.entry, existing?.port, timeoutMs)
+  if (options.refreshWorkbench && !await servesWorkbench(runtime)) {
+    throw new Error('The running RecastFlow service could not serve the installed workbench. Restart the service and run ui --global again.')
+  }
+  return runtime
+}
+
+async function spawnGlobalService(paths: ReturnType<typeof globalServicePaths>, entry: string | undefined, port: number | undefined, timeoutMs: number): Promise<RuntimeInfo> {
   mkdirSync(paths.dataRoot, { recursive: true })
-  const entry = options.entry ?? fileURLToPath(new URL('../dist/global.js', import.meta.url))
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, [entry ?? fileURLToPath(new URL('../dist/global.js', import.meta.url))], {
     cwd: tmpdir(),
     detached: true,
     windowsHide: true,
@@ -286,6 +331,7 @@ export async function ensureGlobalService(options: EnsureGlobalServiceOptions = 
       ...process.env,
       CAESARFLOW_HOME: paths.dataRoot,
       CAESARFLOW_GLOBAL_SERVICE: '1',
+      ...(port === undefined ? {} : { CAESARFLOW_PORT: String(port) }),
     },
   })
   if (child.pid === undefined) throw new Error('failed to spawn global service')
@@ -300,7 +346,7 @@ export async function ensureGlobalService(options: EnsureGlobalServiceOptions = 
     }
   }
   child.unref()
-  return waitForRuntime(paths.runtime, child, options.timeoutMs ?? 5000)
+  return waitForRuntime(paths.runtime, child, timeoutMs)
 }
 
 async function runFromEnvironment(): Promise<void> {

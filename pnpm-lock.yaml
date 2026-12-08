@@ -32,7 +32,7 @@ importers:
 
   packages/adapters:
     dependencies:
-      '@tyrese_guo_peng/recastflow-core':
+      '@recastflow/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
@@ -45,13 +45,13 @@ importers:
       '@clack/prompts':
         specifier: ^1.9.0
         version: 1.9.0
-      '@tyrese_guo_peng/recastflow-adapters':
+      '@recastflow/adapters':
         specifier: workspace:*
         version: link:../adapters
-      '@tyrese_guo_peng/recastflow-core':
+      '@recastflow/core':
         specifier: workspace:*
         version: link:../core
-      '@tyrese_guo_peng/recastflow-server':
+      '@recastflow/server':
         specifier: workspace:*
         version: link:../server
       commander:
@@ -89,10 +89,10 @@ importers:
       '@fastify/static':
         specifier: ^11.0.0
         version: 11.0.0
-      '@tyrese_guo_peng/recastflow-adapters':
+      '@recastflow/adapters':
         specifier: workspace:*
         version: link:../adapters
-      '@tyrese_guo_peng/recastflow-core':
+      '@recastflow/core':
         specifier: workspace:*
         version: link:../core
       chokidar:
@@ -120,7 +120,7 @@ importers:
       '@codemirror/search':
         specifier: ^6.5.11
         version: 6.7.3
-      '@tyrese_guo_peng/recastflow-core':
+      '@recastflow/core':
         specifier: workspace:*
         version: link:../core
       '@vue-flow/background':
@@ -151,7 +151,7 @@ importers:
       '@playwright/test':
         specifier: 1.58.0
         version: 1.58.0
-      '@tyrese_guo_peng/recastflow-server':
+      '@recastflow/server':
         specifier: workspace:*
         version: link:../server
       '@vitejs/plugin-vue':

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { NodeType } from '@tyrese_guo_peng/recastflow-core'
+import type { NodeType } from '@recastflow/core'
 import type { Templates } from '../../lib/api'
 
 type PaletteItem = { type: 'agent' | 'skill'; template: string; description?: string }

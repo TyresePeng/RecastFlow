@@ -6,7 +6,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { projectIdForRoot } from '@tyrese_guo_peng/recastflow-core'
+import { projectIdForRoot } from '@recastflow/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   bindGlobal, diagnoseGlobal, globalPaths, LAUNCH_AGENT_LABEL, shouldAutoBind, unbindGlobal,
@@ -30,6 +30,28 @@ beforeEach(() => {
 })
 
 afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
+
+it('updates the launcher after a package move while preserving the configured CLI and exclusions', () => {
+  const options = { homeDir, dataRoot, platform: 'linux' as const }
+  const oldEntry = join(root, 'removed npm package', 'global.js')
+  const { paths } = bindGlobal({ ...options, targets: ['opencode'], serverEntry: oldEntry })
+  const config = JSON.parse(readFileSync(paths.config, 'utf8'))
+  config.exclude = ['private-*']
+  writeFileSync(paths.config, JSON.stringify(config))
+
+  const entry = new URL('../dist/global-install.js', import.meta.url).href
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import { refreshGlobalBinding } from ${JSON.stringify(entry)}; refreshGlobalBinding(JSON.parse(process.argv[1]))`,
+    JSON.stringify(options),
+  ], { encoding: 'utf8', timeout: 5000 })
+  expect(result.status, result.stderr).toBe(0)
+
+  const install = JSON.parse(readFileSync(paths.installManifest, 'utf8'))
+  expect(install.serverEntry).not.toBe(oldEntry)
+  expect(existsSync(install.serverEntry)).toBe(true)
+  expect(JSON.parse(readFileSync(paths.config, 'utf8'))).toEqual(config)
+  expect(existsSync(paths.claudeSettings)).toBe(false)
+})
 
 function bind(): ReturnType<typeof globalPaths> {
   return bindGlobal({ homeDir, dataRoot, serverEntry: join(root, 'server.mjs'), platform: 'linux' }).paths

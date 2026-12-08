@@ -1,6 +1,6 @@
 {
-  "name": "@tyrese_guo_peng/recastflow-adapters",
-  "version": "0.2.0",
+  "name": "@recastflow/adapters",
+  "version": "1.0.0",
   "license": "MIT",
   "engines": { "node": ">=22.16.0" },
   "files": ["dist", "LICENSE", "THIRD_PARTY_NOTICES.md"],
@@ -8,6 +8,6 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": { "build": "tsc", "test": "vitest run", "prepack": "node ../../scripts/stage-npm-pack.mjs" },
-  "dependencies": { "@tyrese_guo_peng/recastflow-core": "workspace:*" },
+  "dependencies": { "@recastflow/core": "workspace:*" },
   "devDependencies": { "vitest": "^2.1.0" }
 }

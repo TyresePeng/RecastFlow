@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
+import { loadPipeline } from '@recastflow/core'
 import { buildServer } from '../src/server.js'
 
 const here = fileURLToPath(new URL('.', import.meta.url))

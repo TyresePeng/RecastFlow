@@ -16,8 +16,8 @@
  * 都依赖此确定性；projectRoot 只用于**只读**解析项目本地技能。
  */
 import { existsSync } from 'node:fs'
-import type { CliAdapter, CompiledFile, DetectResult } from '@tyrese_guo_peng/recastflow-core'
-import type { Pipeline, PipelineNode } from '@tyrese_guo_peng/recastflow-core'
+import type { CliAdapter, CompiledFile, DetectResult } from '@recastflow/core'
+import type { Pipeline, PipelineNode } from '@recastflow/core'
 import { BUILTIN_AGENT_TEMPLATES, resolveSkillContent } from './templates.js'
 import { assertSafeSegment, delegateBody, detectDetails, entryCommand, flowSection, renderFrontmatter, which } from './shared.js'
 

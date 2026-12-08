@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { EdgeCondition } from '@tyrese_guo_peng/recastflow-core'
+import type { EdgeCondition } from '@recastflow/core'
 import type { GraphEdge } from '../../lib/graph'
 
 const props = defineProps<{ edge: GraphEdge; index: number }>()

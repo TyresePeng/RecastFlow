@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { CLI_IDS } from '@tyrese_guo_peng/recastflow-core'
+import { CLI_IDS } from '@recastflow/core'
 import { usePipelineStudio, type StudioMode } from '../../composables/usePipelineStudio'
 import { isTextEntryTarget } from './studioUtils'
 import DeployDrawer from '../DeployDrawer.vue'

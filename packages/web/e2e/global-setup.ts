@@ -23,7 +23,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildServer } from '@tyrese_guo_peng/recastflow-server/server'
+import { buildServer } from '@recastflow/server/server'
 
 /** web 构建产物目录（相对本文件定位，与 vite.config 的 webDist 判据一致）。 */
 const webDist = fileURLToPath(new URL('../dist', import.meta.url))

@@ -4,9 +4,9 @@
  *
  * 当前实现 `validate`（Plan 1）、`deploy` / `rollback`（Plan 2）与
  * `init` / `ui`（Plan 3）与 `observe`（Plan 6）。本文件刻意保持薄：
- * 校验在 @tyrese_guo_peng/recastflow-core（loader.ts），编译与模板校验与部署编排
- * （flow.ts 的 makeDeployFlow / executePlans）在 @tyrese_guo_peng/recastflow-adapters，
- * diff/写盘/备份/回滚在 @tyrese_guo_peng/recastflow-core（deploy.ts）——这里只做参数解析、
+ * 校验在 @recastflow/core（loader.ts），编译与模板校验与部署编排
+ * （flow.ts 的 makeDeployFlow / executePlans）在 @recastflow/adapters，
+ * diff/写盘/备份/回滚在 @recastflow/core（deploy.ts）——这里只做参数解析、
  * 状态分派与结果呈现。
  */
 import { Command } from 'commander'
@@ -14,13 +14,13 @@ import { openBrowser } from './open-browser.js'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cancel, confirm, intro, isCancel, multiselect, outro, select } from '@clack/prompts'
-import { CLI_IDS, loadPipeline, rollbackLast } from '@tyrese_guo_peng/recastflow-core'
-import type { CliId } from '@tyrese_guo_peng/recastflow-core'
-import { BUILTIN_PIPELINES, executePlans, makeDeployFlow } from '@tyrese_guo_peng/recastflow-adapters'
-import { buildServer, findWebDist } from '@tyrese_guo_peng/recastflow-server/server'
-import { ensureGlobalService } from '@tyrese_guo_peng/recastflow-server/global'
-import type { PlanDeployResult } from '@tyrese_guo_peng/recastflow-adapters'
-import { bindGlobal, diagnoseGlobal, unbindGlobal } from './global-install.js'
+import { CLI_IDS, loadPipeline, rollbackLast } from '@recastflow/core'
+import type { CliId } from '@recastflow/core'
+import { BUILTIN_PIPELINES, executePlans, makeDeployFlow } from '@recastflow/adapters'
+import { buildServer, findWebDist } from '@recastflow/server/server'
+import { ensureGlobalService } from '@recastflow/server/global'
+import type { PlanDeployResult } from '@recastflow/adapters'
+import { bindGlobal, diagnoseGlobal, refreshGlobalBinding, unbindGlobal } from './global-install.js'
 import { buildPipelineYaml, nextAvailablePath } from './init.js'
 import { formatObserveOutcome, parseObserveTargets, runObserve } from './observe.js'
 import { scanProjectRoots } from './projects.js'
@@ -84,7 +84,7 @@ program
 // 供 `recastflow rollback` 原样恢复（备份即部署前现场，restore 原样取回）。
 // 已知局限：rollback 只还原被覆盖文件的旧版本，不删除部署新建的文件——
 // 新文件当初不存在，无"上一个版本"可回退，需手工清理。
-// 编排本体（targets 校验/模板闸门/编译/diff/写盘）在 @tyrese_guo_peng/recastflow-adapters
+// 编排本体（targets 校验/模板闸门/编译/diff/写盘）在 @recastflow/adapters
 // flow.ts（makeDeployFlow + executePlans），这里只做参数解析、状态分派与
 // 结果呈现——server 复用同一编排，保证两条入口行为一致。
 program
@@ -408,7 +408,8 @@ program
   .action(async (opts: { port: string; open: boolean; projects?: string; global?: boolean }) => {
     if (opts.global === true) {
       try {
-        const runtime = await ensureGlobalService()
+        refreshGlobalBinding()
+        const runtime = await ensureGlobalService({ refreshWorkbench: true })
         const url = `http://127.0.0.1:${runtime.port}`
         console.log(`recastflow global ui listening on ${url}`)
         if (opts.open) openBrowser(url)

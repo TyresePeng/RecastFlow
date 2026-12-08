@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ADAPTERS } from '../src/index.js'
-import { loadPipeline } from '@tyrese_guo_peng/recastflow-core'
-import type { Pipeline, Target } from '@tyrese_guo_peng/recastflow-core'
+import { loadPipeline } from '@recastflow/core'
+import type { Pipeline, Target } from '@recastflow/core'
 
 const yaml = readFileSync(new URL('../../../pipelines/example.cf.yaml', import.meta.url), 'utf8')
 const loaded = loadPipeline(yaml)

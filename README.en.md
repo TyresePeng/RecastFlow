@@ -4,7 +4,7 @@
 
 RecastFlow is a local workbench for **Claude Code** and **OpenCode**. See what your agent is doing, capture the steps worth keeping as an editable workflow, and deploy it back to the CLI you already use.
 
-[中文](README.md) · [npm](https://www.npmjs.com/package/@tyrese_guo_peng/recastflow) · [Quick start](#try-it-in-two-minutes) · [Product tour](#product-tour) · [Documentation](docs/README.md)
+[中文](README.md) · [npm](https://www.npmjs.com/package/@recastflow/cli) · [Quick start](#try-it-in-two-minutes) · [Product tour](#product-tour) · [Documentation](docs/README.md)
 
 ![RecastFlow overview with cross-project status, new main sessions, skill usage, and recent sessions](docs/images/workbench-overview.png)
 
@@ -21,7 +21,7 @@ The workbench runs locally and needs no cloud account. Session logs stay on your
 With **Node.js 22.16+**, run these commands from your project:
 
 ```bash
-npm install -g @tyrese_guo_peng/recastflow --ignore-scripts
+npm install -g @recastflow/cli --ignore-scripts
 recastflow observe --targets claude-code
 recastflow ui
 ```
@@ -29,6 +29,8 @@ recastflow ui
 Use `--targets opencode` for OpenCode. `--ignore-scripts` skips install-time global setup. Leave the workbench running, start a fresh CLI session from another terminal in that project, and ask the agent to run your tests. Follow it in **Sessions**.
 
 For several projects and the Token dashboard, run `recastflow bind --global` and `recastflow ui --global`, then restart the CLI. See [global setup](docs/reference.md#全局安装与自动监控一次安装) and [Token collection](docs/reference.md#token-消耗) for OpenCode and Claude Code requirements.
+
+After migrating from the previous npm package to `1.0.0`, run `recastflow ui --global` to switch to the updated service. [Migration steps](docs/reference.md#从旧包迁移后页面返回-404)
 
 ## Product tour
 

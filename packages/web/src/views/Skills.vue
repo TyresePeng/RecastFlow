@@ -63,7 +63,7 @@
  * 已自带），故空列表下部署是合法的 no-op。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { CLI_IDS, ID_PATTERN, type Target } from '@tyrese_guo_peng/recastflow-core'
+import { CLI_IDS, ID_PATTERN, type Target } from '@recastflow/core'
 import {
   ApiError,
   createSkill,

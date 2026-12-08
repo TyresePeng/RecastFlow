@@ -7,11 +7,11 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { CLI_IDS } from '@tyrese_guo_peng/recastflow-core'
-import type { CliId } from '@tyrese_guo_peng/recastflow-core'
+import { CLI_IDS } from '@recastflow/core'
+import type { CliId } from '@recastflow/core'
 import {
   BOOTSTRAP_MJS_SOURCE, removeOpencodeBootstrap, syncOpencodeBootstrap,
-} from '@tyrese_guo_peng/recastflow-adapters'
+} from '@recastflow/adapters'
 import {
   BOOTSTRAP_COMMAND_FINGERPRINT, GLOBAL_COMMAND_FINGERPRINT, GLOBAL_FINGERPRINT, RECORDER_SOURCE, SERVICE_SHIM_SOURCE,
 } from './global-runtime.js'
@@ -337,7 +337,7 @@ function atomicWrite(file: string, content: string): void {
 }
 
 function defaultServerEntry(): string {
-  return fileURLToPath(import.meta.resolve('@tyrese_guo_peng/recastflow-server/global'))
+  return fileURLToPath(import.meta.resolve('@recastflow/server/global'))
 }
 
 function validateTargets(targets: CliId[]): void {
@@ -452,6 +452,17 @@ export function bindGlobal(options: BindOptions = {}): BindResult {
     changed.push(paths.opencodeAgents)
   }
   return { paths, targets, changed, ...(backupDir !== undefined ? { backupDir } : {}) }
+}
+
+/** Refresh an existing managed install before restarting its background service. */
+export function refreshGlobalBinding(options: Pick<BindOptions, 'homeDir' | 'dataRoot' | 'platform'> = {}): void {
+  const paths = globalPaths(options)
+  const manifest = readStrictJson(paths.installManifest, true)
+  if (manifest?.fingerprint !== GLOBAL_FINGERPRINT) return
+  const serverEntry = defaultServerEntry()
+  if (manifest.version === CLI_VERSION && manifest.serverEntry === serverEntry && manifest.nodePath === resolve(process.execPath)) return
+  const { enabledTargets } = readGlobalConfig(paths.config)
+  if (enabledTargets.length > 0) bindGlobal({ ...options, targets: enabledTargets, serverEntry })
 }
 
 /** 精确移除 recastflow 自有条目；历史事件和用户配置始终保留。 */

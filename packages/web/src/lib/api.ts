@@ -11,12 +11,12 @@
  *   判别载荷（invalid-dsl / invalid-targets / missing-templates）与 400 的
  *   confirm 提示都完整挂在 payload 上，UI 按需收窄渲染。
  * - 204 无响应体 → resolve undefined（仅 DELETE）。
- * - DTO 类型：能从 @tyrese_guo_peng/recastflow-core 导入的（FileDiff/ValidationIssue/
+ * - DTO 类型：能从 @recastflow/core 导入的（FileDiff/ValidationIssue/
  *   SessionRun 等）直接导入；server 裁剪层特有的形状（PlanDTO/
  *   SessionSummary/TemplateDTO）按 server.ts 的定义镜像声明——server 包
  *   内部类型未导出，避免 web 依赖 server 运行时。
  */
-import type { CliId, CompiledFile, FileDiff, NodeState, SessionEvent, SessionRun, SessionStatus, Target, ValidationIssue } from '@tyrese_guo_peng/recastflow-core'
+import type { CliId, CompiledFile, FileDiff, NodeState, SessionEvent, SessionRun, SessionStatus, Target, ValidationIssue } from '@recastflow/core'
 
 
 /**
@@ -341,11 +341,11 @@ export function getSkillUsage(filters: { days: string; projectId: string; cli: s
   })
 }
 
-export function getTokenUsage(filters: { days?: string; from?: string; to?: string; projectId: string; cli: string; model: string }, signal?: AbortSignal): Promise<import('@tyrese_guo_peng/recastflow-core').TokenUsageReport> {
+export function getTokenUsage(filters: { days?: string; from?: string; to?: string; projectId: string; cli: string; model: string }, signal?: AbortSignal): Promise<import('@recastflow/core').TokenUsageReport> {
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => Boolean(value)))
   return fetch(`/api/token-usage?${query}`, { signal }).then(async response => {
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    return await response.json() as import('@tyrese_guo_peng/recastflow-core').TokenUsageReport
+    return await response.json() as import('@recastflow/core').TokenUsageReport
   })
 }
 

@@ -14,7 +14,7 @@
  *   无泄漏。
  */
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
-import type { SessionRun } from '@tyrese_guo_peng/recastflow-core'
+import type { SessionRun } from '@recastflow/core'
 
 /**
  * composable 依赖的最小 EventSource 面：handler 签名与 DOM lib 的

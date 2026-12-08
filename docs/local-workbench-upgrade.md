@@ -8,7 +8,7 @@
 
 ## 一次安装与全局 CLI 绑定（最高优先级）
 
-- 目标体验：`npm i -g @tyrese_guo_peng/recastflow` 完成后，直接打开 Claude Code / opencode 即自动监控任意项目，不再逐项目执行 `recastflow observe`，也不要求预先创建 `pipelines/` 或 `.caesarflow/`。
+- 目标体验：`npm i -g @recastflow/cli` 完成后，直接打开 Claude Code / opencode 即自动监控任意项目，不再逐项目执行 `recastflow observe`，也不要求预先创建 `pipelines/` 或 `.caesarflow/`。
 - 在 [packages/cli/package.json](packages/cli/package.json) 增加受控的全局 `postinstall`：仅在交互式用户全局安装且非 CI 时执行；`CAESARFLOW_AUTO_BIND=0` 或 `--ignore-scripts` 可跳过。局部依赖安装不得修改用户 CLI 配置。
 - Claude Code 绑定到用户级 `~/.claude/settings.json`，opencode 绑定到 `~/.config/opencode/plugins/caesarflow.ts`。沿用现有 observer artifacts 作为协议来源，但拆出全局安装产物，不再复用依赖项目 cwd 的脚本路径。
 - 在 `~/.caesarflow/` 安装版本无关的稳定 hook shim 与运行清单，CLI 配置只引用稳定 shim，不引用 npm 的版本化包目录；升级时原子替换 shim，避免升级或重装后 hook 失效。

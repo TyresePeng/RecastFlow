@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ObserverInstallResult } from '@tyrese_guo_peng/recastflow-adapters'
+import type { ObserverInstallResult } from '@recastflow/adapters'
 import { formatObserveOutcome, parseObserveTargets, runObserve } from '../src/observe.js'
 
 let root: string

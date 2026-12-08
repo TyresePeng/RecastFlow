@@ -1,4 +1,4 @@
-import { CLI_IDS, ID_PATTERN, type NodeType, type Target } from '@tyrese_guo_peng/recastflow-core'
+import { CLI_IDS, ID_PATTERN, type NodeType, type Target } from '@recastflow/core'
 import { parse as parseYaml, parseDocument } from 'yaml'
 import { ApiError } from '../../lib/api'
 import { slugifyNewId, type GraphData, type GraphNode } from '../../lib/graph'
