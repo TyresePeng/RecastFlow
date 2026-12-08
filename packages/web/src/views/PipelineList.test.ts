@@ -18,6 +18,7 @@ import {
   type PipelineSummary,
 } from '../lib/api'
 import PipelineList from './PipelineList.vue'
+import { chooseOption } from '../components/ui/pickerTestUtils'
 
 vi.mock('../lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
@@ -39,7 +40,7 @@ const summaries: PipelineSummary[] = [
 const Blank = defineComponent({ render: () => h('div') })
 
 /** 挂载列表屏并等待 onMounted 的加载链（getTemplates + listPipelines）完成。 */
-async function mountList() {
+async function mountList(stubTeleport = true) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -49,7 +50,7 @@ async function mountList() {
     ],
   })
   const push = vi.spyOn(router, 'push').mockResolvedValue(undefined)
-  const wrapper = mount(PipelineList, { global: { plugins: [router], stubs: { teleport: true } } })
+  const wrapper = mount(PipelineList, { global: { plugins: [router], stubs: { teleport: stubTeleport } } })
   await flushPromises()
   return { wrapper, router, push }
 }
@@ -269,13 +270,14 @@ describe('PipelineList: search / filter / sort / views / import / export', () =>
   })
 
   it('filters by target and validity', async () => {
-    const { wrapper } = await mountList()
-    await wrapper.find('[data-testid="pipeline-filter-target"]').setValue('opencode')
+    const { wrapper } = await mountList(false)
+    await chooseOption(wrapper.get('[data-testid="pipeline-filter-target"]'), 'opencode')
     expect(wrapper.findAll('[data-testid="pipeline-card"]')).toHaveLength(1)
-    await wrapper.find('[data-testid="pipeline-filter-target"]').setValue('')
-    await wrapper.find('[data-testid="pipeline-filter-valid"]').setValue('invalid')
+    await chooseOption(wrapper.get('[data-testid="pipeline-filter-target"]'), '全部部署目标')
+    await chooseOption(wrapper.get('[data-testid="pipeline-filter-valid"]'), '无效')
     expect(wrapper.findAll('[data-testid="pipeline-card"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-testid="pipeline-card"]')[0]?.text()).toContain('broken')
+    wrapper.unmount()
   })
 
   it('sorts by name and cycles back to file order', async () => {

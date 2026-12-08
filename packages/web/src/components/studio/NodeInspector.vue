@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import { ID_PATTERN, NODE_TYPES, type NodeType } from '@recastflow/core'
 import type { Templates } from '../../lib/api'
 import type { GraphNode } from '../../lib/graph'
+import AppCombobox from '../ui/AppCombobox.vue'
+import AppSelect from '../ui/AppSelect.vue'
 import type { StudioIssue } from './studioUtils'
-import { stepCopy } from './stepCopy'
+import { roleTemplateLabel, stepCopy } from './stepCopy'
 
 const props = defineProps<{
   node: GraphNode
@@ -40,12 +42,25 @@ const idError = computed(() => {
   return null
 })
 
-const templateOptions = computed(() => {
-  if (props.templates === null) return []
-  return props.node.type === 'skill'
-    ? props.templates.skills.map(item => item.name)
-    : props.templates.agents.map(item => item.name)
+const templateId = useId()
+const skillOptions = computed(() => (props.templates?.skills ?? []).map(({ name }) => ({ value: name, label: name })))
+const roleOptions = computed(() => [
+  { value: '', label: '不指定模板' },
+  ...(props.templates?.agents ?? []).map(({ name }) => {
+    const label = roleTemplateLabel(name)
+    return { value: name, label, detail: label === name ? undefined : name }
+  }),
+])
+const rolePicker = ref<InstanceType<typeof AppCombobox>>()
+const customButton = ref<HTMLButtonElement>()
+const customInput = ref<HTMLInputElement>()
+const editingCustomRole = ref(false)
+const customRole = ref('')
+watch(() => [props.node.id, props.node.type, props.node.template] as const, () => {
+  editingCustomRole.value = false
 })
+const modeOptions = [{ value: 'human', label: '等待人工确认' }, { value: 'auto', label: '直接放行' }] as const
+const typeOptions = NODE_TYPES.map(value => ({ value, label: `${stepCopy[value][0]} · ${value}` }))
 
 function commitId(): void {
   if (idError.value !== null) return
@@ -58,17 +73,42 @@ function commitTools(): void {
   emit('update', props.node.id, { tools: tools.length === 0 ? undefined : tools })
 }
 
-function onTypeChange(event: Event): void {
-  emit('update', props.node.id, { type: (event.target as HTMLSelectElement).value as NodeType })
+function onTypeChange(type: NodeType): void {
+  emit('update', props.node.id, { type })
 }
 
-function setOptionalField(event: Event, field: 'template' | 'model' | 'command'): void {
+function setOptionalField(event: Event, field: 'model' | 'command'): void {
   const value = (event.target as HTMLInputElement).value
   emit('update', props.node.id, { [field]: field !== 'command' && value === '' ? undefined : value })
 }
 
-function setMode(event: Event): void {
-  emit('update', props.node.id, { mode: (event.target as HTMLSelectElement).value as 'human' | 'auto' })
+function setTemplate(value: string): void {
+  emit('update', props.node.id, { template: value || undefined })
+}
+
+async function editCustomRole(): Promise<void> {
+  const current = props.node.template ?? ''
+  customRole.value = roleOptions.value.some(option => option.value === current) ? '' : current
+  editingCustomRole.value = true
+  await nextTick()
+  customInput.value?.focus()
+  customInput.value?.select()
+}
+
+function cancelCustomRole(): void {
+  editingCustomRole.value = false
+  customButton.value?.focus()
+}
+
+function applyCustomRole(): void {
+  if (customRole.value.trim() === '') return
+  setTemplate(customRole.value.trim())
+  editingCustomRole.value = false
+  rolePicker.value?.focusTrigger()
+}
+
+function setMode(mode: 'human' | 'auto'): void {
+  emit('update', props.node.id, { mode })
 }
 </script>
 
@@ -76,28 +116,37 @@ function setMode(event: Event): void {
   <aside class="studio-inspector" :class="{ guided }" data-testid="property-form">
     <h2 v-if="!guided">步骤配置</h2>
 
-    <label v-if="node.type === 'agent' || node.type === 'skill'">
-      {{ node.type === 'skill' ? '技能名称' : '角色模板' }}
-      <span class="field-help">{{ node.type === 'skill' ? '从建议中选择，或填写已有技能的名称。' : '从建议中选择角色，例如 reviewer（审查员）。留空时不指定角色模板。' }}</span>
-      <input
-        data-testid="prop-template"
-        type="text"
-        list="cf-template-options"
-        :value="node.template ?? ''"
-        aria-label="节点模板"
-        @change="setOptionalField($event, 'template')"
-      />
-      <datalist id="cf-template-options">
-        <option v-for="template in templateOptions" :key="template" :value="template" />
-      </datalist>
-    </label>
+    <div v-if="node.type === 'agent'" class="template-field">
+      <div class="template-heading">
+        <label :for="templateId">角色模板</label>
+        <button ref="customButton" type="button" class="custom-toggle" :aria-expanded="editingCustomRole"
+          @click="editingCustomRole ? cancelCustomRole() : editCustomRole()">自定义名称</button>
+      </div>
+      <AppCombobox :id="templateId" :key="node.id" ref="rolePicker" label="角色模板" data-testid="prop-template"
+        search-placeholder="搜索用途或模板名称…" :options="roleOptions" :model-value="node.template ?? ''"
+        @update:model-value="setTemplate" />
+      <form v-if="editingCustomRole" class="custom-role" @submit.prevent="applyCustomRole" @keydown.esc.stop="cancelCustomRole">
+        <label :for="`${templateId}-custom`">自定义角色模板名称</label>
+        <input :id="`${templateId}-custom`" ref="customInput" v-model="customRole" type="text" placeholder="输入已有角色模板名称" />
+        <div class="custom-actions">
+          <button type="button" @click="cancelCustomRole">取消</button>
+          <button type="submit" class="apply-role" :disabled="customRole.trim() === ''">应用名称</button>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="node.type === 'skill'" class="template-field">
+      <label :for="templateId">技能名称</label>
+      <span :id="`${templateId}-help`" class="field-help">从技能库选择，或填写已有技能的名称。</span>
+      <AppCombobox :id="templateId" :key="node.id" editable label="技能名称" placeholder="搜索技能或输入名称"
+        data-testid="prop-template" :aria-describedby="`${templateId}-help`" :options="skillOptions" :model-value="node.template ?? ''"
+        @update:model-value="setTemplate" />
+    </div>
 
     <label v-if="node.type === 'gate'">
       放行方式
-      <select data-testid="prop-mode" :value="node.mode ?? 'human'" aria-label="gate 模式" @change="setMode">
-        <option value="human">等待人工确认</option>
-        <option value="auto">直接放行</option>
-      </select>
+      <AppSelect data-testid="prop-mode" :model-value="node.mode ?? 'human'" :options="modeOptions"
+        aria-label="gate 模式" @update:model-value="setMode" />
     </label>
 
     <label v-if="node.type === 'command'">
@@ -121,9 +170,8 @@ function setMode(event: Event): void {
         <p v-if="idError !== null" data-testid="prop-id-error" class="field-error">{{ idError }}</p>
         <label>
           步骤类型
-          <select data-testid="prop-type" :value="node.type" aria-label="节点类型" @change="onTypeChange">
-            <option v-for="type in NODE_TYPES" :key="type" :value="type">{{ stepCopy[type][0] }} · {{ type }}</option>
-          </select>
+          <AppSelect data-testid="prop-type" :model-value="node.type" :options="typeOptions"
+            aria-label="节点类型" @update:model-value="onTypeChange" />
         </label>
         <label v-if="node.type === 'agent'">
           模型（可选）
@@ -153,8 +201,17 @@ function setMode(event: Event): void {
 summary { cursor: pointer; font-size: 12px; color: var(--cf-text-secondary); }
 .field-help { margin: 0; color: var(--cf-text-tertiary); font-size: 12px; line-height: 1.5; }
 h2 { margin: 0; font-size: 13px; text-transform: uppercase; color: var(--cf-text-tertiary); }
-label { display: flex; flex-direction: column; gap: var(--cf-space-1); font-size: 12px; color: var(--cf-text-secondary); }
-input, select { min-width: 0; padding: 6px var(--cf-space-2); border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); font-size: 13px; background: var(--cf-surface); color: var(--cf-text); }
+label, .template-field { display: flex; flex-direction: column; gap: var(--cf-space-1); font-size: 12px; color: var(--cf-text-secondary); }
+.template-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--cf-space-2); }
+.template-heading label { font-weight: 600; color: var(--cf-text); }
+.template-heading .custom-toggle { padding: 4px 0 4px 8px; border: 0; background: transparent; color: var(--cf-accent); font: inherit; }
+.custom-toggle:hover { text-decoration: underline; }
+.custom-role { display: grid; min-width: 0; gap: var(--cf-space-2); margin-top: var(--cf-space-1); padding: var(--cf-space-2); border: 1px solid var(--cf-border); border-radius: var(--cf-radius-sm); background: var(--cf-surface-muted); }
+.custom-actions { display: flex; justify-content: flex-end; gap: var(--cf-space-2); }
+.custom-actions .apply-role { border-color: transparent; background: var(--cf-accent-fill); color: var(--cf-text-on-fill); }
+.custom-actions .apply-role:disabled { opacity: .55; cursor: not-allowed; }
+.studio-inspector { --cf-picker-max-width: 100%; }
+input { min-width: 0; padding: 6px var(--cf-space-2); border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); font-size: 13px; background: var(--cf-surface); color: var(--cf-text); }
 button { padding: 4px 8px; border: 1px solid var(--cf-border); border-radius: var(--cf-radius-sm); background: var(--cf-surface); color: var(--cf-text); cursor: pointer; }
 .field-error { color: var(--cf-danger); margin: 0; font-size: 12px; }
 .inspector-issues { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { GraphData, GraphNode } from '../../lib/graph'
-import { stepAction, stepCopy, stepTitle, transitionCopy } from './stepCopy'
+import AppCombobox from '../ui/AppCombobox.vue'
+import AppSelect from '../ui/AppSelect.vue'
+import { stepAction, stepCopy, stepTitle, transitionCopy, transitionOptions } from './stepCopy'
 
 type StepType = keyof typeof stepCopy
 type Condition = keyof typeof transitionCopy
@@ -10,6 +12,7 @@ const emit = defineEmits<{
   selectNode: [id: string]; selectEdge: [index: number]; add: [type: StepType, after?: { from: string; when: Condition }]; connect: [from: string, to: string, when: Condition]
 }>()
 const type = ref<StepType>('agent')
+const typeOptions = (Object.keys(stepAction) as StepType[]).map(value => ({ value, label: stepAction[value] }))
 const from = ref<string | null>(null)
 const target = ref('')
 const adding = ref(false)
@@ -55,6 +58,7 @@ const conditions = computed(() => {
   return outgoing.some(edge => (edge.when ?? 'always') === 'always') ? ['always'] as const : ['on-success', 'on-failure'] as const
 })
 const when = ref<Condition>('always')
+const conditionOptions = computed(() => transitionOptions.filter(option => conditions.value.some(value => value === option.value)))
 watch(conditions, values => { if (!values.some(value => value === when.value)) when.value = values[0] })
 const available = computed(() => {
   const excluded = new Set([from.value])
@@ -69,6 +73,9 @@ const available = computed(() => {
   }
   return props.graph.nodes.filter(node => !excluded.has(node.id))
 })
+const targetOptions = computed(() => [
+  { value: '', label: '请选择' }, ...available.value.map(item => ({ value: item.id, label: stepTitle(item) })),
+])
 function begin(id: string | null): void {
   from.value = id
   target.value = ''
@@ -81,6 +88,7 @@ function toggleAdd(): void {
   adding.value = open
 }
 const outcome = ref<'on-success' | 'on-failure'>('on-success')
+const outcomeOptions = [{ value: 'on-success', label: '成功' }, { value: 'on-failure', label: '失败' }] as const
 const preview = computed(() => {
   const reached = new Set(props.graph.nodes.filter(node => !props.graph.edges.some(edge => edge.to === node.id)).map(node => node.id))
   const path = [...reached]
@@ -115,10 +123,10 @@ const preview = computed(() => {
           </template>
         </div>
         <div v-if="from === node.id" class="links">
-          <label>步骤用途 <select v-model="type"><option v-for="(action, key) in stepAction" :key="key" :value="key">{{ action }}</option></select></label>
-          <label>进入条件 <select v-model="when"><option v-for="condition in conditions" :key="condition" :value="condition">{{ transitionCopy[condition] }}</option></select></label>
+          <label>步骤用途 <AppSelect v-model="type" :options="typeOptions" aria-label="步骤用途" /></label>
+          <label>进入条件 <AppSelect v-model="when" :options="conditionOptions" aria-label="进入条件" /></label>
           <button type="button" class="cf-button" :disabled="disabled" @click="emit('add', type, { from: node.id, when }); begin(null)">新建并连接</button>
-          <label>已有步骤 <select v-model="target"><option value="">请选择</option><option v-for="item in available" :key="item.id" :value="item.id">{{ stepTitle(item) }}</option></select></label>
+          <label>已有步骤 <AppCombobox v-model="target" :options="targetOptions" label="已有步骤" search-placeholder="搜索步骤…" /></label>
           <button type="button" class="cf-button" :disabled="disabled || !available.some(item => item.id === target)" @click="emit('connect', node.id, target, when); begin(null)">连接已有步骤</button>
         </div>
       </li>
@@ -130,12 +138,12 @@ const preview = computed(() => {
     <details class="flow-options">
       <summary>流程选项</summary>
       <div class="links">
-        <label>步骤用途 <select v-model="type"><option v-for="(action, key) in stepAction" :key="key" :value="key">{{ action }}</option></select></label>
+        <label>步骤用途 <AppSelect v-model="type" :options="typeOptions" aria-label="步骤用途" /></label>
         <button type="button" class="cf-button" :disabled="disabled" @click="begin(null); emit('add', type)">＋ 添加独立步骤</button>
       </div>
       <details>
         <summary>预览配置走向</summary>
-        <label>假设每步 <select v-model="outcome"><option value="on-success">成功</option><option value="on-failure">失败</option></select></label>
+        <label>假设每步 <AppSelect v-model="outcome" :options="outcomeOptions" aria-label="假设每步" /></label>
         <p>可能到达：{{ preview.map(nameOf).join('、') || '没有有效入口' }}。仅展示可达步骤，不执行命令，也不代表实际运行顺序。</p>
       </details>
     </details>
@@ -159,5 +167,5 @@ ol { padding: 0; list-style: none; display: grid; gap: 8px; }
 .step p { margin: 6px 0 0; }
 .flow-options { margin-top: 12px; }
 .flow-options summary { cursor: pointer; }
-select { max-width: 100%; color: var(--cf-text); background: var(--cf-bg); border: 1px solid var(--cf-border-strong); border-radius: 6px; padding: 5px; }
+.links label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--cf-space-2); min-width: 0; max-width: 100%; }
 </style>

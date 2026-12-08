@@ -18,6 +18,7 @@ import {
   type SessionSummary,
 } from '../lib/api'
 import Overview from './Overview.vue'
+import { chooseOption } from '../components/ui/pickerTestUtils'
 
 vi.mock('../lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
@@ -128,8 +129,8 @@ describe('Overview', () => {
       expect(wrapper.findAll('.rank-index').map(row => row.text())).toEqual(['6'])
       expect(wrapper.get(`${pager} button:last-child`).attributes()).toHaveProperty('disabled')
       await wrapper.get('.rank-entry').trigger('click')
-      expect((wrapper.get('[aria-label="趋势图技能"]').element as HTMLSelectElement).value).toBe('skill-6')
-      await wrapper.get('[aria-label="技能统计时间"]').setValue('30')
+      expect(wrapper.get('[aria-label="趋势图技能"]').text()).toBe('skill-6')
+      await chooseOption(wrapper.get('[aria-label="技能统计时间"]'), '近 30 天')
       await flushPromises()
       expect(wrapper.get('.rank-index').text()).toBe('1')
       expect(wrapper.find(pager).exists()).toBe(false)

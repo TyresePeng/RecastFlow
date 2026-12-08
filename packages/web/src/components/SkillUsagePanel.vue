@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getHealth, getSkillUsage, type SkillUsage, type ProjectSummary } from '../lib/api'
+import AppCombobox from './ui/AppCombobox.vue'
+import AppSelect from './ui/AppSelect.vue'
 
 defineProps<{ projects: ProjectSummary[] }>()
 const available = ref(false)
@@ -14,6 +16,9 @@ const refresh = ref(0)
 const today = ref(Date.now())
 const trendName = ref('')
 const trendSkill = computed(() => result.value?.skills.find(skill => skill.name === trendName.value) ?? result.value?.skills[0])
+const dayOptions = [{ value: '7', label: '近 7 天' }, { value: '30', label: '近 30 天' }]
+const cliOptions = [{ value: '', label: '全部 CLI' }, { value: 'claude-code', label: 'claude-code' }, { value: 'opencode', label: 'opencode' }]
+const trendOptions = computed(() => result.value?.skills.map(({ name }) => ({ value: name, label: name })) ?? [])
 const trend = computed(() => Array.from({ length: Number(days.value) }, (_, index) => {
   const day = new Date(today.value - (Number(days.value) - index - 1) * 86_400_000).toISOString().slice(0, 10)
   return { day, count: trendSkill.value?.daily[day] ?? 0 }
@@ -96,9 +101,10 @@ watch([available, days, cli, projectId, refresh], async ([enabled, range, host, 
 <template>
   <section v-if="available" class="usage" aria-label="技能使用统计">
     <header class="usage-head"><div><h2>技能使用</h2><p>查看 CLI 技能调用趋势和相关会话。</p></div><div class="filters">
-      <select v-model="days" aria-label="技能统计时间"><option value="7">近 7 天</option><option value="30">近 30 天</option></select>
-      <select v-model="projectId" aria-label="技能统计项目"><option value="">全部项目</option><option v-for="project in projects" :key="project.id" :value="project.id">{{ project.name ?? project.id }}</option></select>
-      <select v-model="cli" aria-label="技能统计 CLI"><option value="">全部 CLI</option><option>claude-code</option><option>opencode</option></select>
+      <AppSelect v-model="days" :options="dayOptions" aria-label="技能统计时间" />
+      <AppCombobox v-model="projectId" label="技能统计项目" search-placeholder="搜索项目…"
+        :options="[{ value: '', label: '全部项目' }, ...projects.map(project => ({ value: project.id, label: project.name ?? project.id }))]" />
+      <AppSelect v-model="cli" :options="cliOptions" aria-label="技能统计 CLI" />
     </div></header>
     <p v-if="failed" class="state" role="status">暂时无法加载统计。 <button class="cf-button" type="button" @click="refresh++">重试</button></p>
     <p v-else-if="result === null" class="state" role="status">正在加载…</p>
@@ -109,9 +115,8 @@ watch([available, days, cli, projectId, refresh], async ([enabled, range, host, 
           <div class="trend-head">
             <div class="trend-skill">
               <h3>单技能趋势 <span class="timezone">UTC</span></h3>
-              <select aria-label="趋势图技能" :value="trendSkill?.name" @change="showSkill(($event.target as HTMLSelectElement).value)">
-                <option v-for="skill in result.skills" :key="skill.name" :value="skill.name">{{ skill.name }}</option>
-              </select>
+              <AppCombobox label="趋势图技能" search-placeholder="搜索技能…" :options="trendOptions"
+                :model-value="trendSkill?.name ?? ''" @update:model-value="showSkill" />
               <p class="totals"><strong>{{ trendSkill?.calls }}</strong> 次调用（所选时段）</p>
             </div>
             <div v-if="activeDay" class="day-readout">
@@ -171,14 +176,14 @@ h2 { font-size: 18px; }
 h3 { font-size: 14px; }
 p, .details, .method { color: var(--cf-text-secondary); font-size: 13px; overflow-wrap: anywhere; }
 .usage-head p { margin-top: 4px; }
-select { max-width: min(100%, 210px); color: var(--cf-text); background: var(--cf-surface-muted); border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); padding: 6px 8px; min-height: 34px; font: inherit; font-size: 13px; }
+.filters, .trend-skill { --cf-picker-max-width: 210px; }
 .usage-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; margin-top: 18px; }
 .trend, .ranking, .details, .state { min-width: 0; padding: 14px; border: 1px solid var(--cf-border-soft); border-radius: var(--cf-radius-sm); background: var(--cf-surface-muted); }
 .state, .details { margin-top: 16px; }
 .timezone, .ranking-head > span { color: var(--cf-text-secondary); font-size: 11px; font-weight: normal; }
 .timezone { margin-inline-start: 4px; }
 .trend-skill { min-width: 0; }
-.trend-skill select { margin-top: 6px; }
+.trend-skill .cf-picker { margin-top: 6px; }
 .totals { margin-top: 1px; }
 .totals strong { color: var(--cf-text); font-size: 25px; font-variant-numeric: tabular-nums; }
 .day-readout { display: grid; gap: 2px; min-inline-size: 108px; padding: 7px 10px; text-align: end; font-size: 12px; font-variant-numeric: tabular-nums; border-radius: var(--cf-radius-sm); background: var(--cf-accent-bg); }

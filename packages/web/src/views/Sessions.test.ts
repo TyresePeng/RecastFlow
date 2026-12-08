@@ -16,6 +16,7 @@ import { captureToPipeline } from '@recastflow/core'
 import type { SessionRun } from '@recastflow/core'
 import { useToast } from '../composables/useToast'
 import Sessions from './Sessions.vue'
+import { chooseOption, openPicker, pickerOptions } from '../components/ui/pickerTestUtils'
 
 vi.mock('../lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
@@ -398,16 +399,16 @@ describe('Sessions', () => {
       await points[0]!.trigger('keydown', { key: 'End' })
       expect(trend.get('[aria-live="polite"]').text()).toContain('暂无记录')
       expect(points.map(point => point.attributes('tabindex'))).toEqual(['-1', '-1', '0'])
-      await panel.get('[aria-label="Token 统计时间"]').setValue('custom')
+      await chooseOption(panel.get('[aria-label="Token 统计时间"]'), '自定义日期')
       await panel.get('[aria-label="Token 开始日期"]').setValue('2026-11-12')
       await panel.get('[aria-label="Token 结束日期"]').setValue('2026-11-12')
-      await panel.get('[aria-label="Token 统计模型"]').setValue('provider/model')
-      await panel.get('[aria-label="Token 统计项目"]').setValue('main')
+      await chooseOption(panel.get('[aria-label="Token 统计模型"]'), 'provider/model')
+      await chooseOption(panel.get('[aria-label="Token 统计项目"]'), 'Main')
       expect(vi.mocked(getTokenUsage).mock.lastCall?.[0]).toMatchObject({ from: '2026-11-12', to: '2026-11-12', model: 'provider/model', projectId: 'main' })
       await wrapper.get('[data-testid="session-tab-list"]').trigger('click')
       await flushPromises()
       expect(wrapper.find('[aria-label="Token 消耗"]').exists()).toBe(false)
-      expect((wrapper.get('[data-testid="session-filter-status"]').element as HTMLSelectElement).value).toBe('running')
+      expect(wrapper.get('[data-testid="session-filter-status"]').text()).toBe('运行中')
     } finally { wrapper.unmount() }
   })
 
@@ -417,6 +418,9 @@ describe('Sessions', () => {
     })))
     const wrapper = await mountSessionsAt('/sessions')
     expect(wrapper.findAll('[data-testid="session-row"]')).toHaveLength(10)
+    await chooseOption(wrapper.get('[aria-label="每页会话数"]'), '20 条')
+    expect(wrapper.findAll('[data-testid="session-row"]')).toHaveLength(20)
+    await chooseOption(wrapper.get('[aria-label="每页会话数"]'), '10 条')
     await wrapper.get('[data-testid="session-page-next"]').trigger('click')
     expect(wrapper.findAll('[data-testid="session-row"]')[0]?.text()).toContain('page-session-31')
     await wrapper.get('[data-testid="session-filter-keyword"]').setValue('page-session-41')
@@ -458,9 +462,9 @@ describe('Sessions', () => {
   it('filters the list by pipeline via the dropdown', async () => {
     const wrapper = await mountSessions()
     const select = wrapper.find('[data-testid="session-filter"]')
-    const options = select.findAll('option').map(o => o.element.value)
-    expect(options).toEqual(['', 'demo', 'other'])
-    await select.setValue('other')
+    await openPicker(select)
+    expect(pickerOptions(select).map(option => option.textContent?.trim())).toEqual(['全部', 'demo', 'other'])
+    await chooseOption(select, 'other')
     const rows = wrapper.findAll('[data-testid="session-row"]')
     expect(rows).toHaveLength(1)
     expect(rows[0]?.text()).toContain('run-1')
@@ -1126,21 +1130,21 @@ describe('Sessions: deep link + combo filters + session tools', () => {
     expect(rows()).toHaveLength(2)
 
     // CLI 过滤：run-2 是 claude-code，run-1 cli 为 null
-    await wrapper.find('[data-testid="session-filter-cli"]').setValue('claude-code')
+    await chooseOption(wrapper.get('[data-testid="session-filter-cli"]'), 'claude-code')
     expect(rows()).toHaveLength(1)
     expect(rows()[0]?.text()).toContain('run-2')
-    await wrapper.find('[data-testid="session-filter-cli"]').setValue('')
+    await chooseOption(wrapper.get('[data-testid="session-filter-cli"]'), '全部')
 
     // 状态过滤：run-1 节点 failed
-    await wrapper.find('[data-testid="session-filter-status"]').setValue('failed')
+    await chooseOption(wrapper.get('[data-testid="session-filter-status"]'), '失败')
     expect(rows()).toHaveLength(1)
     expect(rows()[0]?.text()).toContain('run-1')
-    await wrapper.find('[data-testid="session-filter-status"]').setValue('')
+    await chooseOption(wrapper.get('[data-testid="session-filter-status"]'), '全部')
 
     // 时间窗：两个 fixture 都在「最近 1 小时」外（T1/T2 为固定历史时刻）
-    await wrapper.find('[data-testid="session-filter-window"]').setValue('1h')
+    await chooseOption(wrapper.get('[data-testid="session-filter-window"]'), '最近 1 小时')
     expect(rows()).toHaveLength(0)
-    await wrapper.find('[data-testid="session-filter-window"]').setValue('')
+    await chooseOption(wrapper.get('[data-testid="session-filter-window"]'), '全部')
 
     // 关键字：命中 pipeline 名（demo）与 id（run-1）
     await wrapper.find('[data-testid="session-filter-keyword"]').setValue('demo')

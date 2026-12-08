@@ -13,6 +13,24 @@ const templateNames: Record<string, string> = {
   'spec-writer': '梳理需求', planner: '拟定计划', reviewer: '审查改动',
 }
 
+const roleTemplateNames: Record<string, string> = {
+  ...templateNames,
+  'task-splitter': '拆分任务',
+  implementer: '实施任务',
+  verifier: '核对验收标准',
+  'bug-reproducer': '复现问题',
+  fixer: '修复问题',
+  analyzer: '分析现有代码',
+  refactorer: '重构代码',
+  pm: '定义产品需求',
+  architect: '设计技术方案',
+  qa: '设计并执行验收测试',
+}
+
+export function roleTemplateLabel(name: string): string {
+  return Object.hasOwn(roleTemplateNames, name) ? roleTemplateNames[name]! : name
+}
+
 export function stepTitle(node: { id: string; type: keyof typeof stepCopy; template?: string }): string {
   if (node.type === 'command' && node.id === 'run-tests') return '运行测试'
   if (node.type === 'agent' && node.template && Object.hasOwn(templateNames, node.template)) return templateNames[node.template]!
@@ -20,3 +38,4 @@ export function stepTitle(node: { id: string; type: keyof typeof stepCopy; templ
 }
 
 export const transitionCopy = { always: '无条件进入', 'on-success': '成功后进入', 'on-failure': '失败后进入' } as const
+export const transitionOptions = (['always', 'on-success', 'on-failure'] as const).map(value => ({ value, label: transitionCopy[value] }))

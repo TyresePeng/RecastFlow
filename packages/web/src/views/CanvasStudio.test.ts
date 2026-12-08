@@ -8,17 +8,20 @@ import {
   createPipeline,
   getPipeline,
   getTemplates,
+  listSkills,
   putPipeline,
   validatePipeline,
   type Templates,
 } from '../lib/api'
 import Canvas from './Canvas.vue'
+import { chooseOption } from '../components/ui/pickerTestUtils'
 
 vi.mock('../lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   createPipeline: vi.fn(),
   getPipeline: vi.fn(),
   getTemplates: vi.fn(),
+  listSkills: vi.fn(),
   putPipeline: vi.fn(),
   validatePipeline: vi.fn(),
   diffPipeline: vi.fn(),
@@ -108,6 +111,7 @@ beforeEach(() => {
     projectId: 'p1',
   }))
   vi.mocked(getTemplates).mockReset().mockResolvedValue(templates)
+  vi.mocked(listSkills).mockReset().mockResolvedValue([])
   vi.mocked(validatePipeline).mockReset().mockResolvedValue({ ok: true, warnings: [] })
   vi.mocked(putPipeline).mockReset().mockResolvedValue({ ok: true, revision: 'r2' })
   vi.mocked(createPipeline).mockReset().mockImplementation(async input => ({
@@ -164,7 +168,7 @@ describe('Canvas Studio 集成', () => {
     const { wrapper } = await mountCanvas()
     await wrapper.get('[data-testid="mode-graph"]').trigger('click')
     await wrapper.find('[data-testid="select-test-edge"]').trigger('click')
-    await wrapper.find('[data-testid="prop-edge-when"]').setValue('on-failure')
+    await chooseOption(wrapper.get('[data-testid="prop-edge-when"]'), '失败后进入')
     const label = wrapper.find('[data-testid="prop-edge-label"]')
     await label.setValue('retry')
     await label.trigger('change')
@@ -180,7 +184,7 @@ describe('Canvas Studio 集成', () => {
     const steps = wrapper.get('[data-testid="steps-editor"]')
     const review = steps.findAll('li')[1]!
     await review.findAll('button').find(button => button.text() === '分支')!.trigger('click')
-    await review.findAll('select')[1]!.setValue('on-failure')
+    await chooseOption(review.get('[aria-label="进入条件"]'), '失败后进入')
     await review.findAll('button').find(button => button.text() === '新建并连接')!.trigger('click')
     expect(review.text()).toContain('失败后进入 → 委托角色')
     expect(steps.get('[data-testid="property-form"]').text()).toContain('角色模板')

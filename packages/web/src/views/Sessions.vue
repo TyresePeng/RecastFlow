@@ -47,6 +47,8 @@ import { useToast } from '../composables/useToast'
 import { useClock } from '../composables/useClock'
 import SessionGraph from '../components/SessionGraph.vue'
 import TokenUsagePanel from '../components/TokenUsagePanel.vue'
+import AppCombobox from '../components/ui/AppCombobox.vue'
+import AppSelect from '../components/ui/AppSelect.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 
 // —— 列表（REST 首拉 + 全局流快照驱动，见 useSessionsList）——
@@ -77,6 +79,13 @@ const STATUS_OPTIONS = [
   { value: 'done', label: '已完成' },
   { value: 'unknown', label: '未知' },
 ] as const
+const allOption = { value: '', label: '全部' }
+const cliOptions = [allOption, ...CLI_IDS.map(value => ({ value, label: value })), { value: 'unknown', label: '未知' }]
+const statusOptions = [allOption, ...STATUS_OPTIONS]
+const windowOptions = [
+  allOption, { value: 'today', label: '今天' }, { value: '1h', label: '最近 1 小时' },
+  { value: '24h', label: '最近 24 小时' }, { value: '7d', label: '最近 7 天' },
+]
 
 const filters = { pipeline: filterPipeline, cli: filterCli, status: filterStatus, window: filterWindow, q: filterKeyword }
 const filterKeys = Object.keys(filters) as (keyof typeof filters)[]
@@ -193,7 +202,7 @@ function toggleChildren(s: SessionSummary): void {
   if (!expandedGroups.value.delete(key)) expandedGroups.value.add(key)
 }
 
-const pageSizes = [10, 20, 50, 100]
+const pageSizeOptions = [10, 20, 50, 100].map(value => ({ value, label: `${value} 条` }))
 const pageSize = ref(10)
 const page = ref(1)
 const totalPages = computed(() => Math.max(1, Math.ceil(sessionGroups.value.length / pageSize.value)))
@@ -205,7 +214,10 @@ watch([filterQuery, pageSize], () => { page.value = 1 })
 watch(totalPages, count => { page.value = Math.min(page.value, count) })
 
 /** pipeline 下拉选项：列表去重（保持首次出现顺序）。 */
-const pipelineOptions = computed<string[]>(() => [...new Set(sessions.value.map(s => s.pipeline))])
+const pipelineOptions = computed(() => [
+  allOption,
+  ...[...new Set(sessions.value.map(s => s.pipeline))].filter(Boolean).map(value => ({ value, label: value })),
+])
 
 /** 节点状态计数（列表摘要只报 done/running/failed，blocked > 0 时附加）。 */
 function countStates(states: Record<string, NodeState>): Record<NodeState, number> {
@@ -664,35 +676,20 @@ function cliLabel(cli: CliId | null): string {
       <div class="list-head">
         <label class="filter">
           流水线
-          <select v-model="filterPipeline" data-testid="session-filter" aria-label="按 pipeline 过滤">
-            <option value="">全部</option>
-            <option v-for="p in pipelineOptions" :key="p" :value="p">{{ p }}</option>
-          </select>
+          <AppCombobox v-model="filterPipeline" :options="pipelineOptions" data-testid="session-filter"
+            label="按 pipeline 过滤" search-placeholder="搜索流水线…" />
         </label>
         <label class="filter">
           CLI
-          <select v-model="filterCli" data-testid="session-filter-cli" aria-label="按 CLI 过滤">
-            <option value="">全部</option>
-            <option v-for="cli in CLI_IDS" :key="cli" :value="cli">{{ cli }}</option>
-            <option value="unknown">未知</option>
-          </select>
+          <AppSelect v-model="filterCli" :options="cliOptions" data-testid="session-filter-cli" aria-label="按 CLI 过滤" />
         </label>
         <label class="filter">
           状态
-          <select v-model="filterStatus" data-testid="session-filter-status" aria-label="按状态过滤">
-            <option value="">全部</option>
-            <option v-for="opt in STATUS_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
+          <AppSelect v-model="filterStatus" :options="statusOptions" data-testid="session-filter-status" aria-label="按状态过滤" />
         </label>
         <label class="filter">
           时间
-          <select v-model="filterWindow" data-testid="session-filter-window" aria-label="按时间窗过滤">
-            <option value="">全部</option>
-            <option value="today">今天</option>
-            <option value="1h">最近 1 小时</option>
-            <option value="24h">最近 24 小时</option>
-            <option value="7d">最近 7 天</option>
-          </select>
+          <AppSelect v-model="filterWindow" :options="windowOptions" data-testid="session-filter-window" aria-label="按时间窗过滤" />
         </label>
         <label class="filter">
           关键字
@@ -745,9 +742,7 @@ function cliLabel(cli: CliId | null): string {
         </li>
       </ul>
       <nav v-if="sessionGroups.length" class="session-pagination" aria-label="会话列表分页">
-        <label>每页 <select v-model.number="pageSize" aria-label="每页会话数">
-          <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} 条</option>
-        </select></label>
+        <label>每页 <AppSelect v-model="pageSize" :options="pageSizeOptions" aria-label="每页会话数" /></label>
         <div class="cf-actions">
           <button type="button" class="cf-button" :disabled="page === 1" @click="page--">上一页</button>
           <span aria-live="polite">第 {{ page }} / {{ totalPages }} 页</span>
@@ -1005,12 +1000,14 @@ function cliLabel(cli: CliId | null): string {
 .filter {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: var(--cf-space-2);
   font-size: 13px;
   color: var(--cf-text-secondary);
 }
-.filter select,
 .filter input {
+  min-height: 36px;
+  box-sizing: border-box;
   padding: var(--cf-space-1) var(--cf-space-2);
   border: 1px solid var(--cf-border-strong);
   border-radius: var(--cf-radius-sm);
@@ -1019,6 +1016,7 @@ function cliLabel(cli: CliId | null): string {
 }
 .filter input {
   width: 160px;
+  min-width: 0;
 }
 .list ul {
   list-style: none;
@@ -1462,7 +1460,7 @@ function cliLabel(cli: CliId | null): string {
 .session-tabs a.active { border-bottom-color: var(--cf-accent); font-weight: 650; }
 .list, .detail, .doing, .files, .timeline, .graph-panel { background: var(--cf-surface); }
 .session-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--cf-border-soft); color: var(--cf-text-secondary); font-size: 13px; }
-.session-pagination select { margin-inline-start: 4px; min-height: 36px; border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); padding: 4px 8px; background: var(--cf-surface); color: var(--cf-text); font: inherit; }
+.session-pagination label { display: flex; align-items: center; gap: var(--cf-space-2); }
 .list-head, .session-row, .detail-head { flex-wrap: wrap; }
 .session-row .id { overflow-wrap: anywhere; color: var(--cf-text-tertiary); font-family: var(--cf-font-mono); font-size: 12px; font-weight: 400; }
 .session-row .pipeline { font-weight: 650; }

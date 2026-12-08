@@ -6,6 +6,8 @@
 - The hook signature examples in `docs/superpowers/spikes/2026-11-18-hooks-spike.md`
   are summarized from the [OpenCode plugin types](https://github.com/anomalyco/opencode/tree/dev/packages/plugin).
   Copyright (c) 2025 opencode.
+- The web dropdown controls include [Reka UI](https://github.com/unovue/reka-ui).
+  Copyright (c) 2023 UnoVue.
 
 The following MIT license applies to the material identified above:
 

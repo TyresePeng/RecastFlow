@@ -1,7 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
-import { ApiError, type PipelineSaveResult, type Templates, type ValidateResult } from '../lib/api'
+import { ApiError, type PipelineSaveResult, type SkillSummary, type Templates, type ValidateResult } from '../lib/api'
 import { loadStoredDraft, storeDraft } from './pipelineDraftStore'
 import { usePipelineStudio, type PipelineStudioOptions } from './usePipelineStudio'
 
@@ -50,6 +50,7 @@ function makeApi() {
       _options?: { projectId?: string },
     ): Promise<ValidateResult> => ({ ok: true, warnings: [] })),
     getTemplates: vi.fn(async () => templates),
+    listSkills: vi.fn(async (): Promise<SkillSummary[]> => []),
   }
 }
 
@@ -90,6 +91,27 @@ afterEach(() => {
 })
 
 describe('usePipelineStudio YAML 与画布同步', () => {
+  it('uses enabled library skills and keeps the built-in role templates', async () => {
+    const { studio, api } = start()
+    api.getTemplates.mockResolvedValueOnce({ ...templates, agents: [{ name: 'reviewer' }], skills: [{ name: 'git-workflow' }] })
+    api.listSkills.mockResolvedValueOnce([
+      { name: 'git-workflow', source: 'builtin', description: 'Default', enabled: false },
+      { name: 'library-skill', source: 'local', description: 'Current library skill' },
+    ])
+    await studio.load()
+    await flushPromises()
+    expect(studio.templates.value).toEqual({ ...templates, agents: [{ name: 'reviewer' }], skills: [{ name: 'library-skill', description: 'Current library skill' }] })
+  })
+
+  it('keeps built-in skill suggestions when the library is unavailable', async () => {
+    const { studio, api } = start()
+    api.getTemplates.mockResolvedValueOnce({ ...templates, skills: [{ name: 'git-workflow' }] })
+    api.listSkills.mockRejectedValueOnce(new ApiError(0, 'network error'))
+    await studio.load()
+    await flushPromises()
+    expect(studio.templates.value?.skills).toEqual([{ name: 'git-workflow' }])
+  })
+
   it('keeps pending YAML edits on immediate graph actions and protects invalid input', async () => {
     const { studio } = start()
     await studio.load()

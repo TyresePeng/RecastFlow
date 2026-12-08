@@ -31,22 +31,37 @@ test('project switcher swaps the pipeline list between registered roots', async 
   const switcher = page.getByTestId('project-switcher')
   await expect(switcher).toBeVisible()
   // 两个根均含 pipelines/ → valid，选项文案即 id；主根恒在首位
-  const options = await switcher.locator('option').allTextContents()
-  expect(options).toHaveLength(2)
-  const mainId = options.find((id) => id !== 'project-b')
-  if (mainId === undefined) throw new Error('main project option missing from switcher')
+  const mainId = await switcher.innerText()
+  expect(mainId).not.toBe('project-b')
 
   // 主根列表：demo 卡片、无 beta
   await expect(page.getByTestId('pipeline-card')).toHaveCount(1)
   await expect(page.getByTestId('pipeline-card')).toContainText('demo')
 
   // 切到 project-b → 列表换根：beta 出现、demo 消失
-  await switcher.selectOption('project-b')
+  let finishActivation!: () => void
+  const activationReady = new Promise<void>(resolve => { finishActivation = resolve })
+  await page.route('**/api/projects/project-b/activate', async route => {
+    await activationReady
+    await route.continue()
+  })
+  try {
+    await switcher.press('ArrowDown')
+    const search = page.getByRole('combobox', { name: '搜索项目' })
+    await search.fill('project-b')
+    await search.press('ArrowDown')
+    await search.press('Enter')
+    await expect(switcher).toBeDisabled()
+  } finally {
+    finishActivation()
+  }
   await expect(page.getByTestId('pipeline-card').filter({ hasText: 'beta' })).toHaveCount(1, { timeout: 15_000 })
   await expect(page.getByTestId('pipeline-card').filter({ hasText: 'demo' })).toHaveCount(0)
+  await expect(switcher).toBeFocused()
 
   // 切回主根：列表还原（同时恢复后续 smoke 依赖的前置状态）
-  await switcher.selectOption(mainId)
+  await switcher.click()
+  await page.getByRole('option', { name: mainId, exact: true }).click()
   await expect(page.getByTestId('pipeline-card').filter({ hasText: 'demo' })).toHaveCount(1, { timeout: 15_000 })
   await expect(page.getByTestId('pipeline-card').filter({ hasText: 'beta' })).toHaveCount(0)
 

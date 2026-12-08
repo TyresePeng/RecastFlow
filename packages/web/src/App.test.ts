@@ -12,6 +12,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { activateProject, getHealth, listProjects, type ProjectSummary } from './lib/api'
 import { setTheme } from './composables/useTheme'
 import App from './App.vue'
+import { chooseOption } from './components/ui/pickerTestUtils'
 
 vi.mock('./lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('./lib/api')>()),
@@ -126,14 +127,14 @@ describe('App shell', () => {
     const { wrapper } = await mountApp(MULTI)
     expect(viewMounts).toBe(1)
     const select = wrapper.find('[data-testid="project-switcher"]')
-    expect((select.element as HTMLSelectElement).value).toBe('main')
-    await select.setValue('beta')
+    expect(select.text()).toBe('main')
+    await chooseOption(select, 'beta')
     await flushPromises()
     expect(vi.mocked(activateProject)).toHaveBeenCalledWith('beta')
     // epoch++ → router-view key 变化 → 视图 remount → "挂载时锁定"的加载链全量重载
     expect(viewMounts).toBe(2)
     // 切换器在 router-view 之外，不随 epoch remount——选择保持
-    expect((wrapper.find('[data-testid="project-switcher"]').element as HTMLSelectElement).value).toBe('beta')
+    expect(select.text()).toBe('beta')
   })
 
   it('still remounts on route navigation (fullPath key preserved)', async () => {

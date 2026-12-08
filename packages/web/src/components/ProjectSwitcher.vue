@@ -5,7 +5,7 @@
  * - 发现：挂载时 GET /api/projects；长度 ≤ 1 不渲染——单项目模式零视觉
  *   干扰（server 无多根时只返回主根本身）。列表拉取失败同样静默隐藏：
  *   切换器是增强功能，不能为它给每个页面加一条错误条。
- * - 打开即重拉（Plan 6）：每次点开切换器（mousedown 先于原生下拉展开）
+ * - 打开即重拉（Plan 6）：每次打开切换器时
  *   重新 fetch /api/projects——server 该接口已做磁盘重扫，observe 新装的
  *   项目无需刷新页面即可出现在选项里。重拉失败静默保留旧列表（切换
  *   不受影响），与发现失败的降级姿态一致。
@@ -18,17 +18,19 @@
  * - valid:false 的根既无 pipelines/ 也无 .caesarflow/ 标记，选项加后缀
  *   标记——切过去看不到任何 pipeline，提前在标签里说明原因。
  */
-import { onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { ApiError, activateProject, listProjects, type ProjectSummary } from '../lib/api'
+import AppCombobox from './ui/AppCombobox.vue'
 
 const emit = defineEmits<{ switched: [id: string] }>()
 
 const projects = ref<ProjectSummary[]>([])
+const picker = ref<InstanceType<typeof AppCombobox>>()
 /** server 当前激活根（UI 回显的事实源；失败回退也回到这里）。 */
 const selectedId = ref('')
 const error = ref<string | null>(null)
 const switching = ref(false)
-/** 列表重拉在途标志：mousedown 抖动会并发触发多次 refresh，各请求独立
+/** 列表重拉在途标志：连续打开可能触发多次 refresh，各请求独立
  * 返回、完成顺序无保证，乱序响应可能以旧列表覆盖新列表。同一时刻只允许
  * 一个重拉在途，后续触发直接跳过；在途结束后下一次点开仍会正常重拉，
  * observe 新装的项目不会因此漏进列表。 */
@@ -71,26 +73,15 @@ onMounted(() => {
   void refresh()
 })
 
-/** 选项文案：无效根加后缀标记；pipelines 为 DSL 目录名，保留英文。 */
-function label(p: ProjectSummary): string {
-  return p.valid ? p.id : `${p.id}（无 pipelines）`
+const options = computed(() => projects.value.map(p => ({
+  value: p.id, label: p.valid ? p.id : `${p.id}（无 pipelines）`,
+})))
+
+function onOpen(open: boolean): void {
+  if (open) void refresh()
 }
 
-/** 点开切换器（mousedown 先于原生下拉展开）即重拉列表，见文件头"打开即重拉"。 */
-function onOpen(): void {
-  void refresh()
-}
-
-/**
- * 切换激活根。选择回退的两段式：selectedId 立即跟随选择（乐观回显），
- * activate 失败时重置 selectedId —— 但 Vue 的 :value 绑定按 vnode diff
- * 补丁，selectedId 回到旧值后与上一次渲染相同、不会触发 DOM 写入，所以
- * 还要用事件源元素显式还原 select 显示值，杜绝"DOM 显示新根、server
- * 实际仍在旧根"的错位。
- */
-async function onChange(event: Event): Promise<void> {
-  const el = event.target as HTMLSelectElement
-  const next = el.value
+async function onChange(next: string): Promise<void> {
   if (switching.value || next === selectedId.value) return
   const previous = selectedId.value
   selectedId.value = next
@@ -101,39 +92,31 @@ async function onChange(event: Event): Promise<void> {
     emit('switched', next)
   } catch (e) {
     selectedId.value = previous
-    el.value = previous
     error.value = describeError(e)
   } finally {
     switching.value = false
+    await nextTick()
+    if (document.activeElement === document.body) picker.value?.focusTrigger()
   }
 }
 </script>
 
 <template>
-  <select
+  <AppCombobox
     v-if="projects.length > 1"
+    ref="picker"
     data-testid="project-switcher"
-    class="switcher"
-    :value="selectedId"
-    aria-label="项目"
+    :model-value="selectedId"
+    :options="options"
+    label="项目"
     :disabled="switching"
-    @mousedown="onOpen"
-    @change="onChange"
-  >
-    <option v-for="p in projects" :key="p.id" :value="p.id">{{ label(p) }}</option>
-  </select>
+    @update:open="onOpen"
+    @update:model-value="onChange"
+  />
   <p v-if="error !== null" data-testid="project-error" class="error">{{ error }}</p>
 </template>
 
 <style scoped>
-.switcher {
-  padding: var(--cf-space-1) var(--cf-space-2);
-  border: 1px solid var(--cf-border-strong);
-  border-radius: var(--cf-radius-sm);
-  font-size: 13px;
-  background: var(--cf-surface);
-  color: var(--cf-text);
-}
 .error {
   color: var(--cf-danger);
   font-size: 12px;

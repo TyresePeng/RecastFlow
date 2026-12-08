@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { TokenUsageReport } from '@recastflow/core'
 import { getHealth, getTokenUsage, listProjects, type ProjectSummary } from '../lib/api'
+import AppCombobox from './ui/AppCombobox.vue'
+import AppSelect from './ui/AppSelect.vue'
 
 const projects = ref<ProjectSummary[]>([])
 const available = ref(false)
@@ -17,6 +19,20 @@ const refresh = ref(0)
 const report = ref<TokenUsageReport | null>(null)
 const error = ref(false)
 const models = ref<string[]>([])
+const rangeOptions = [
+  { value: '7', label: '近 7 天' }, { value: '30', label: '近 30 天' }, { value: 'custom', label: '自定义日期' },
+]
+const cliOptions = [
+  { value: '', label: '全部 CLI' }, { value: 'opencode', label: 'OpenCode' }, { value: 'claude-code', label: 'Claude Code' },
+]
+const projectOptions = computed(() => [
+  { value: '', label: '全部项目' }, ...projects.value.map(project => ({ value: project.id, label: project.name ?? project.id })),
+])
+const modelOptions = computed(() => [
+  { value: '', label: '全部模型' },
+  ...(model.value && !models.value.includes(model.value) ? [{ value: model.value, label: model.value }] : []),
+  ...models.value.map(value => ({ value, label: value })),
+])
 const selectedDate = ref('')
 const hoveredDate = ref('')
 const plot = ref<HTMLElement | null>(null)
@@ -173,21 +189,10 @@ watch([available, filters, refresh], async ([enabled, query], previous, onCleanu
     <header class="token-head">
       <div><h2>Token 消耗</h2><p>按模型请求统计已记录的用量。</p></div>
       <div v-if="available" class="token-filters">
-        <select v-model="range" aria-label="Token 统计时间">
-          <option value="7">近 7 天</option><option value="30">近 30 天</option><option value="custom">自定义日期</option>
-        </select>
-        <select v-model="projectId" aria-label="Token 统计项目">
-          <option value="">全部项目</option>
-          <option v-for="project in projects" :key="project.id" :value="project.id">{{ project.name ?? project.id }}</option>
-        </select>
-        <select v-model="cli" aria-label="Token 统计 CLI">
-          <option value="">全部 CLI</option><option value="opencode">OpenCode</option><option value="claude-code">Claude Code</option>
-        </select>
-        <select v-model="model" aria-label="Token 统计模型">
-          <option value="">全部模型</option>
-          <option v-if="model && !models.includes(model)" :value="model">{{ model }}</option>
-          <option v-for="name in models" :key="name" :value="name">{{ name }}</option>
-        </select>
+        <AppSelect v-model="range" :options="rangeOptions" aria-label="Token 统计时间" />
+        <AppCombobox v-model="projectId" :options="projectOptions" label="Token 统计项目" search-placeholder="搜索项目…" />
+        <AppSelect v-model="cli" :options="cliOptions" aria-label="Token 统计 CLI" />
+        <AppCombobox v-model="model" :options="modelOptions" label="Token 统计模型" search-placeholder="搜索模型…" />
       </div>
     </header>
     <div v-if="range === 'custom'" class="token-filters">
@@ -315,7 +320,8 @@ watch([available, filters, refresh], async ([enabled, query], previous, onCleanu
 .token-state { margin: 0; }
 .token-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .token-filters label { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 12px; }
-.token-filters select, .token-filters input { min-height: 34px; max-width: min(100%, 212px); padding: 4px 7px; background: var(--cf-surface); color: var(--cf-text); border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); font: inherit; font-size: 12px; }
+.token-filters { --cf-picker-max-width: 212px; }
+.token-filters input { min-height: 36px; box-sizing: border-box; max-width: min(100%, 212px); padding: 4px 7px; background: var(--cf-surface); color: var(--cf-text); border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); font: inherit; font-size: 13px; }
 .exact-toggle { min-height: 32px; padding: 4px 9px; font-size: 12px; }
 .exact-toggle[aria-pressed='true'] { color: var(--cf-accent); border-color: var(--cf-accent); background: var(--cf-accent-bg); }
 .token-metrics { margin: 10px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

@@ -14,13 +14,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { parse } from 'yaml'
-import { ApiError, diffPipeline, getPipeline, getTemplates, putPipeline, validatePipeline, type Templates, type ValidateResult } from '../lib/api'
+import { ApiError, diffPipeline, getPipeline, getTemplates, listSkills, putPipeline, validatePipeline, type Templates, type ValidateResult } from '../lib/api'
 import Canvas from './Canvas.vue'
+import { chooseOption } from '../components/ui/pickerTestUtils'
 
 vi.mock('../lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   getPipeline: vi.fn(),
   getTemplates: vi.fn(),
+  listSkills: vi.fn(),
   putPipeline: vi.fn(),
   validatePipeline: vi.fn(),
   diffPipeline: vi.fn(),
@@ -99,6 +101,14 @@ async function settleValidate(): Promise<void> {
 
 /** 表单提交类输入：setValue + change（setValue 只触发 input/change 二选一）。 */
 async function commitValue(wrapper: Awaited<ReturnType<typeof mountCanvas>>['wrapper'], testid: string, value: string): Promise<void> {
+  if (testid === 'prop-template') {
+    const inspector = wrapper.get('[data-testid="property-form"]')
+    await inspector.get('.custom-toggle').trigger('click')
+    const custom = inspector.get('form.custom-role')
+    await custom.get('input').setValue(value)
+    await custom.trigger('submit')
+    return
+  }
   const input = wrapper.find(`[data-testid="${testid}"]`)
   await input.setValue(value)
   await input.trigger('change')
@@ -110,6 +120,7 @@ beforeEach(() => {
   vi.mocked(validatePipeline).mockReset().mockResolvedValue({ ok: true, warnings: [] })
   vi.mocked(diffPipeline).mockReset()
   vi.mocked(getTemplates).mockReset().mockResolvedValue(templates)
+  vi.mocked(listSkills).mockReset().mockResolvedValue([])
   localStorage.clear()
   vi.useFakeTimers()
 })
@@ -225,7 +236,7 @@ describe('CanvasView', () => {
     await wrapper.findAll('[data-testid="cf-node"]')[0]?.trigger('click')
     expect(wrapper.find('[data-testid="property-form"]').exists()).toBe(true)
     // agent → command：template/model 清空，command 预填
-    await wrapper.find('[data-testid="prop-type"]').setValue('command')
+    await chooseOption(wrapper.get('[data-testid="prop-type"]'), '执行命令 · command')
     await settleValidate()
     const node = (draftOf().nodes as Array<Record<string, unknown>>)[0]
     expect(node).toEqual({ id: 'specify', type: 'command', command: '' })
@@ -274,7 +285,7 @@ describe('CanvasView', () => {
     expect(wrapper.find('[data-testid="dsl-error"]').exists()).toBe(false)
     // warning 不阻断：编辑一次产生 dirty 后保存可用
     await nodes[1]?.trigger('click')
-    await commitValue(wrapper, 'prop-template', 'planner')
+    await commitValue(wrapper, 'prop-template', 'reviewer')
     await settleValidate()
     expect(wrapper.find('[data-testid="save"]').attributes('disabled')).toBeUndefined()
   })

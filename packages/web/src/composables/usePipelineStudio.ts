@@ -4,11 +4,13 @@ import {
   createPipeline,
   getPipeline,
   getTemplates,
+  listSkills,
   putPipeline,
   setPipelineProjectContext,
   validatePipeline,
   type PipelineDetail,
   type PipelineRequestOptions,
+  type SkillSummary,
   type Templates,
   type ValidateResult,
 } from '../lib/api'
@@ -50,6 +52,7 @@ type StudioApi = {
   createPipeline: typeof createPipeline
   validatePipeline: typeof validatePipeline
   getTemplates: typeof getTemplates
+  listSkills: typeof listSkills
 }
 
 export type PipelineStudioOptions = {
@@ -71,6 +74,7 @@ export function usePipelineStudio(options: PipelineStudioOptions) {
     createPipeline: options.api?.createPipeline ?? createPipeline,
     validatePipeline: options.api?.validatePipeline ?? validatePipeline,
     getTemplates: options.api?.getTemplates ?? getTemplates,
+    listSkills: options.api?.listSkills ?? listSkills,
   }
   const storage = options.storage === undefined
     ? (typeof localStorage === 'undefined' ? null : localStorage)
@@ -94,7 +98,16 @@ export function usePipelineStudio(options: PipelineStudioOptions) {
   const localError = ref<string | null>(null)
   const errorLocation = ref<YamlErrorLocation | null>(null)
   const yamlPending = ref(false)
-  const templates = ref<Templates | null>(null)
+  const builtInTemplates = ref<Templates | null>(null)
+  const librarySkills = ref<SkillSummary[] | null>(null)
+  const templates = computed<Templates | null>(() => {
+    if (librarySkills.value === null) return builtInTemplates.value
+    return {
+      pipelines: builtInTemplates.value?.pipelines ?? [],
+      agents: builtInTemplates.value?.agents ?? [],
+      skills: librarySkills.value.filter(skill => skill.enabled !== false).map(({ name, description }) => ({ name, description })),
+    }
+  })
   const lastPersistedYaml = ref<string | null>(null)
   const baseRevision = ref<string | null>(null)
   const isNewDraft = ref(options.initialDraft !== undefined)
@@ -254,9 +267,19 @@ export function usePipelineStudio(options: PipelineStudioOptions) {
 
   async function loadTemplates(): Promise<void> {
     try {
-      templates.value = await api.getTemplates()
+      const result = await api.getTemplates()
+      if (!disposed) builtInTemplates.value = result
     } catch {
-      templates.value = null
+      if (!disposed) builtInTemplates.value = null
+    }
+  }
+
+  async function loadLibrarySkills(): Promise<void> {
+    try {
+      const result = await api.listSkills()
+      if (!disposed) librarySkills.value = result
+    } catch {
+      if (!disposed) librarySkills.value = null
     }
   }
 
@@ -266,6 +289,7 @@ export function usePipelineStudio(options: PipelineStudioOptions) {
     loadFatal.value = null
     setPipelineProjectContext(projectId.value)
     void loadTemplates()
+    void loadLibrarySkills()
     try {
       let validationText: string
       if (options.initialDraft !== undefined) {

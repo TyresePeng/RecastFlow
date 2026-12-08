@@ -33,6 +33,7 @@ import { slugifyNewId } from '../lib/graph'
 import { useToast } from '../composables/useToast'
 import AppModal from '../components/ui/AppModal.vue'
 import AppButton from '../components/ui/AppButton.vue'
+import AppSelect from '../components/ui/AppSelect.vue'
 import PipelineActions from '../components/PipelineActions.vue'
 
 const router = useRouter()
@@ -76,9 +77,13 @@ const sortDesc = ref<boolean>(false)
 const viewMode = ref<'list' | 'table'>('list')
 
 /** target 下拉选项：全部列表 targets 并集（保持首现序）。 */
-const targetOptions = computed<string[]>(() => [
-  ...new Set(items.value.flatMap(item => item.targets ?? [])),
+const targetOptions = computed(() => [
+  { value: '', label: '全部部署目标' },
+  ...[...new Set(items.value.flatMap(item => item.targets ?? []))].map(value => ({ value, label: value })),
 ])
+const validOptions = [
+  { value: '', label: '全部状态' }, { value: 'valid', label: '有效' }, { value: 'invalid', label: '无效' },
+] as const
 
 /**
  * 可见列表：关键字（name/description/文件主干子串，大小写不敏感）→ target
@@ -482,15 +487,8 @@ onMounted(async () => {
         placeholder="搜索名称 / 描述 / 文件"
         aria-label="搜索 pipeline"
       />
-      <select v-model="filterTarget" data-testid="pipeline-filter-target" aria-label="按 target 过滤">
-        <option value="">全部部署目标</option>
-        <option v-for="t in targetOptions" :key="t" :value="t">{{ t }}</option>
-      </select>
-      <select v-model="filterValid" data-testid="pipeline-filter-valid" aria-label="按有效性过滤">
-        <option value="">全部状态</option>
-        <option value="valid">有效</option>
-        <option value="invalid">无效</option>
-      </select>
+      <AppSelect v-model="filterTarget" :options="targetOptions" data-testid="pipeline-filter-target" aria-label="按 target 过滤" />
+      <AppSelect v-model="filterValid" :options="validOptions" data-testid="pipeline-filter-valid" aria-label="按有效性过滤" />
       <button
         data-testid="pipeline-sort-name"
         type="button"
@@ -770,20 +768,16 @@ onMounted(async () => {
 .toolbar input[type='search'] {
   flex: 1;
   min-width: 180px;
+  min-height: 36px;
+  box-sizing: border-box;
   padding: var(--cf-space-1) var(--cf-space-2);
   border: 1px solid var(--cf-border-strong);
   border-radius: var(--cf-radius-sm);
   font-size: 13px;
   font-family: inherit;
 }
-.toolbar select {
-  padding: var(--cf-space-1) var(--cf-space-2);
-  border: 1px solid var(--cf-border-strong);
-  border-radius: var(--cf-radius-sm);
-  font-size: 13px;
-  font-family: inherit;
-}
-.toolbar button {
+.toolbar button:not(.cf-picker-trigger) {
+  min-height: 36px;
   padding: var(--cf-space-1) var(--cf-space-2);
   border: 1px solid var(--cf-border-strong);
   border-radius: var(--cf-radius-sm);
@@ -794,7 +788,7 @@ onMounted(async () => {
   cursor: pointer;
   white-space: nowrap;
 }
-.toolbar button:hover {
+.toolbar button:not(.cf-picker-trigger):hover {
   border-color: var(--cf-border-hover);
   color: var(--cf-text);
 }

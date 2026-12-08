@@ -205,6 +205,6 @@ export function narrowSaveConflict(error: unknown, localYaml: string): SaveConfl
 
 export function isTextEntryTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (
-    target.matches('input, textarea, select, [contenteditable]') || target.closest('.cm-editor') !== null
+    target.matches('input, textarea, select, [contenteditable]') || target.closest('.cm-editor, .cf-picker, .cf-picker-popup') !== null
   )
 }
