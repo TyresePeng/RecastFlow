@@ -12,7 +12,7 @@
 | 编写 YAML 或接入本地 API | [流水线 DSL](reference.md#pipeline-dslcaesarflowv1) · [REST / SSE](reference.md#rest--sse-一览) |
 | 开发、运行测试或发 npm 包 | [开发](reference.md#开发) · [打包与发布](reference.md#npm-打包与发布) |
 
-开发设计和实现记录保存在 [superpowers/](superpowers/)；示例流程在 [pipelines/](../pipelines/)。
+示例流程在 [pipelines/](../pipelines/)。
 
 ## 更新产品截图
 

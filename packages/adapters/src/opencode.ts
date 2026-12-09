@@ -90,7 +90,7 @@ import { join } from 'node:path'
 // recastflow session-event emitter (v2: full-tool telemetry + node events).
 // opencode 1.19.0 calls the spawn tool "task"; v2 renamed it "subagent". Both accepted. V1 plugin API pinned here — Plan 3 supersedes with recastflow hook.
 // Verified at source level against @opencode-ai/plugin 1.19.0 d.ts
-// (docs/superpowers/spikes/2026-11-18-hooks-spike.md); the spawn tool args
+// (hooks spike); the spawn tool args
 // shape is INFERRED, not source-verified — the spike only confirmed the hook
 // input fields (tool/sessionID/callID), so the subagent name is resolved by a
 // defensive multi-key lookup (subagent_type / agent / command), applied to

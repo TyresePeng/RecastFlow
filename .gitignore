@@ -26,3 +26,8 @@ Thumbs.db
 .caesarflow/
 .claude/
 .opencode/
+
+# Internal development notes and one-off maintenance scripts
+/docs/superpowers/
+/docs/local-workbench-upgrade.md
+/scripts/seed-skill-categories.mjs

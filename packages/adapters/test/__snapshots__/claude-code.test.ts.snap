@@ -78,7 +78,7 @@ At every human gate, stop and wait for the user. Do not skip gates.",
 //   node_start/node_done (and both fire on the same PreToolUse) — a tool event
 //   would double-record on the timeline.
 // - PostToolUseFailure records an explicit failure without the error text.
-// Real-machine verification is still pending (docs/superpowers/spikes/2026-11-18-hooks-spike.md).
+// Real-machine verification is still pending.
 // Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -297,7 +297,7 @@ docs/recastflow/mixed-demo/<node-id>.md. Read upstream artifacts before each ste
 //   node_start/node_done (and both fire on the same PreToolUse) — a tool event
 //   would double-record on the timeline.
 // - PostToolUseFailure records an explicit failure without the error text.
-// Real-machine verification is still pending (docs/superpowers/spikes/2026-11-18-hooks-spike.md).
+// Real-machine verification is still pending.
 // Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'

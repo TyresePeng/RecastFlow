@@ -7,7 +7,7 @@
  * - 入口         → `.claude/commands/pipeline-<name>.md`（shared.entryCommand）
  * - hooks        → `.claude/hooks/caesarflow-report.mjs` + `.claude/settings.json`
  *
- * hooks 通道按 spike 决策块落地（docs/superpowers/spikes/2026-11-18-hooks-spike.md）：
+ * hooks 通道按 spike 决策块落地：
  * 优先 SubagentStart/SubagentStop 专用事件，另挂 PreToolUse matcher 兼容旧版本
  * 工具名（新文档为 Agent，旧版为 Task）；v2（Plan 6）起 PreToolUse/PostToolUse
  * 拦截全量工具上报 tool_start/tool_done（观察台）。settings.json 走**合并写**
@@ -92,7 +92,7 @@ function skillFile(p: Pipeline, n: PipelineNode & { type: 'skill' }, projectRoot
  * 边界说明：这是 Plan 2 的独立过渡脚本——Plan 3 将以 `recastflow hook` 子命令取代
  * （stdin JSON 协议相同；node_done 与最近 node_start 的配对归属逻辑在彼处完善）。
  *
- * 真机验证遗留 TODO：hooks spike（docs/superpowers/spikes/2026-11-18-hooks-spike.md）
+ * 真机验证遗留 TODO：hooks spike
  * 对本通道仅有文档级验证；v2 的 tool 事件通道已由测试以 node 真执行驱动 stdin
  * JSON 覆盖（claude-code.test.ts HOOK_SCRIPT v2 组），但真实 claude-code 会话中
  * 的端到端验证仍待用户实测（Plan 6 Task 8）。
@@ -110,7 +110,7 @@ export const HOOK_SCRIPT = `#!/usr/bin/env node
 //   node_start/node_done (and both fire on the same PreToolUse) — a tool event
 //   would double-record on the timeline.
 // - PostToolUseFailure records an explicit failure without the error text.
-// Real-machine verification is still pending (docs/superpowers/spikes/2026-11-18-hooks-spike.md).
+// Real-machine verification is still pending.
 // Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'

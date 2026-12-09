@@ -2,19 +2,6 @@
 
 从 [项目首页](../README.md) 开始，或查看 [文档索引](README.md)。本页保留完整的使用、接口与开发参考。
 
-## 工程历史
-
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| Plan 1 | DSL schema、图校验、YAML 加载、会话模型、adapter 契约、`recastflow validate` | ✅ 完成 |
-| Plan 2 | claude-code / opencode 编译器（golden 快照）、hooks/插件事件通道、内置模板、备份回滚 | ✅ 完成 |
-| Plan 3 | flow.ts 编排提取（planDeploy/executePlans）、本地 REST + SSE 服务（fastify + chokidar）、`init` 向导、`ui` 命令 | ✅ 完成 |
-| Plan 4 | Web 画台（Vue 3 + Vue Flow）、部署 diff、运行视图、Playwright 冒烟 | ✅ 完成 |
-| Plan 5 | 界面中文化、设计 token + 深色模式、多项目激活制、会话列表实时化、targets 编辑、性能加固 | ✅ 完成 |
-| Plan 6 | hooks v2 全量工具遥测、`observe` 命令、观察流画布、技能本地化 + web 技能库、观察固化闭环 | ✅ 完成 |
-
-设计文档见 [初版设计](superpowers/specs/2026-11-16-caesarflow-design.md)。
-
 ## 快速开始
 
 ### 从 npm 安装
@@ -395,12 +382,12 @@ pnpm run pack:release --pack-destination ./release
 
 npm 包页面的正文来自 [`packages/cli/README.md`](../packages/cli/README.md)。更新正文或包元数据后，需要发布新的 CLI 版本才会反映到 npm 页面。先用 `npm publish <tarball> --access public --tag next` 逐个发布，确认仅安装 CLI 的确可使用新版工作台，再用 `npm dist-tag add <package>@<version> latest` 按依赖顺序提升标签。
 
-- 各源码文件均有中文 JSDoc，标注了对应设计文档章节（§N），可作导航
+- 各源码文件均有中文 JSDoc，可作导航
 
 ## 已知限制
 
 - **opencode gate 不可行（spike 结论）**：opencode 1.19.0 没有可挂钩的提问类工具；唯一挂得上「等人」语义的 `permission.ask` 是裁决钩子（插件决定 allow/deny，每次权限调用都触发），映射成 gate_wait/gate_pass 会刷屏且语义错位——故 opencode 侧不 emit gate 事件（结论已写入插件源码注释）。
-- **hooks 真机验证**：opencode PASS / claude-code 待跑（opencode 通道 2026-11-20 真机 PASS，见 [验证记录](superpowers/spikes/2026-11-18-hooks-verification.md)；hooks v2 的 claude-code 通道真机验证同样待跑）。
+- **hooks 真机验证**：opencode PASS / claude-code 待跑（opencode 通道 2026-11-20 真机 PASS；hooks v2 的 claude-code 通道真机验证同样待跑）。
 - **观察流画布只从 node_start 生长**：gate_wait 若没有前置 node_start 不上图（只在时间线与摘要计数中出现）；主对话的直接动作（读文件/跑命令）不产生节点，由固定 main 占位节点承接。
 - **技能部署写盘是用户级**：「部署到 targets」写入用户级 CLI 目录（`~/.claude/skills/`、`~/.config/opencode/skills/`），无项目级部署；内置技能不落盘（各 CLI 已自带）。
 - **技能自动引导仅全局模式**：bootstrap 注入只服务全局库部署（deployRoot = 用户主目录）；单项目模式的部署不注入。opencode 侧引导依赖 `~/.config/opencode/AGENTS.md` 托管段（`CAESARFLOW_SKILLS` 标记注释）——请勿手工改写段内内容（server 会在下次部署/强度变更时重写），段外内容不受影响；强度状态文件损坏按缺省档兜底，绝不阻断会话启动。

@@ -3,7 +3,7 @@
 - The strict skill guidance in `packages/adapters/src/bootstrap.ts` adapts wording
   from [Superpowers’ `using-superpowers` skill](https://github.com/obra/superpowers/blob/main/skills/using-superpowers/SKILL.md).
   Copyright (c) 2025 Jesse Vincent.
-- The hook signature examples in `docs/superpowers/spikes/2026-11-18-hooks-spike.md`
+- The hook signature examples in `packages/adapters/src/opencode.ts`
   are summarized from the [OpenCode plugin types](https://github.com/anomalyco/opencode/tree/dev/packages/plugin).
   Copyright (c) 2025 opencode.
 - The web dropdown controls include [Reka UI](https://github.com/unovue/reka-ui).
