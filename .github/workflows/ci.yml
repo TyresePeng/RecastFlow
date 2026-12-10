@@ -34,7 +34,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # ubuntu-latest now resolves to 26.04, for which Playwright 1.58 cannot install
+        # system dependencies: it skips them and the browser then fails to launch.
+        os: [ubuntu-24.04, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -46,16 +48,7 @@ jobs:
       - run: pnpm test
       - name: Install Playwright chromium (Linux)
         if: runner.os == 'Linux'
-        # The system dependency install can fail transiently on a fresh runner. Let apt wait
-        # for package locks, then retry a few times before giving up.
-        run: |
-          echo 'DPkg::Lock::Timeout "600";' | sudo tee /etc/apt/apt.conf.d/99-wait-for-lock > /dev/null
-          for attempt in 1 2 3; do
-            if pnpm --filter @recastflow/web exec playwright install --with-deps chromium; then exit 0; fi
-            echo "Playwright install failed (attempt $attempt of 3); retrying in 20 seconds"
-            sleep 20
-          done
-          exit 1
+        run: pnpm --filter @recastflow/web exec playwright install --with-deps chromium
       - name: Install Playwright chromium
         if: runner.os != 'Linux'
         run: pnpm --filter @recastflow/web exec playwright install chromium
