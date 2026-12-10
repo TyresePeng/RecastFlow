@@ -108,6 +108,8 @@ describe('global recorder to server (e2e)', () => {
       if (alive) await new Promise((resolveWait) => setTimeout(resolveWait, 100))
     }
     expect(alive).toBe(false)
+    // 已退出的服务不能再按 pid 结束：系统可能已把这个 pid 分配给无关进程
+    servicePid = undefined
     expect(existsSync(join(dataRoot, 'runtime.json'))).toBe(false)
     expect(existsSync(join(dataRoot, 'server.lock'))).toBe(false)
   }, 30_000)
