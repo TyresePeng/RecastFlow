@@ -50,7 +50,7 @@ function record(sessionId: string): ReturnType<typeof spawnSync> {
 }
 
 function eventLines(sessionId: string): number {
-  const file = join(dataRoot, 'projects', projectIdForRoot(realpathSync(project)), 'sessions', `${sessionId}.jsonl`)
+  const file = join(dataRoot, 'projects', projectIdForRoot(realpathSync.native(project)), 'sessions', `${sessionId}.jsonl`)
   return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').length : 0
 }
 

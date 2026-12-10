@@ -72,7 +72,7 @@ function runClaude(paths: ReturnType<typeof globalPaths>, payload: object, cwd =
 }
 
 function eventFile(sessionId = 'session-1'): string {
-  const id = projectIdForRoot(realpathSync(project))
+  const id = projectIdForRoot(realpathSync.native(project))
   return join(dataRoot, 'projects', id, 'sessions', `${sessionId}.jsonl`)
 }
 
@@ -288,8 +288,8 @@ describe('global recorder', () => {
     expect(events[1]).toMatchObject({ event: 'tool_start', tool: 'Bash', description: '检查目录来源' })
     expect(events[1].command).toHaveLength(200)
     expect(existsSync(join(project, '.caesarflow'))).toBe(false)
-    const metadata = JSON.parse(readFileSync(join(dataRoot, 'projects', projectIdForRoot(realpathSync(project)), 'project.json'), 'utf8')) as { root: string }
-    expect(metadata.root).toBe(realpathSync(project))
+    const metadata = JSON.parse(readFileSync(join(dataRoot, 'projects', projectIdForRoot(realpathSync.native(project)), 'project.json'), 'utf8')) as { root: string }
+    expect(metadata.root).toBe(realpathSync.native(project))
   })
 
   it('uses the same storage and synthetic start for opencode', () => {
@@ -444,7 +444,7 @@ describe('global recorder', () => {
 
     writeFileSync(configFile, JSON.stringify({ ...config, exclude: [] }))
     runClaude(paths, { session_id: 'session-1', hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/tmp/a' } })
-    const projectFile = join(dataRoot, 'projects', projectIdForRoot(realpathSync(project)), 'project.json')
+    const projectFile = join(dataRoot, 'projects', projectIdForRoot(realpathSync.native(project)), 'project.json')
     const metadata = JSON.parse(readFileSync(projectFile, 'utf8')) as Record<string, unknown>
     writeFileSync(projectFile, JSON.stringify({ ...metadata, paused: true }))
     const before = readFileSync(eventFile(), 'utf8')

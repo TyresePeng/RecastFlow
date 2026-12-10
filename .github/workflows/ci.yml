@@ -46,7 +46,16 @@ jobs:
       - run: pnpm test
       - name: Install Playwright chromium (Linux)
         if: runner.os == 'Linux'
-        run: pnpm --filter @recastflow/web exec playwright install --with-deps chromium
+        # The system dependency install can fail transiently on a fresh runner. Let apt wait
+        # for package locks, then retry a few times before giving up.
+        run: |
+          echo 'DPkg::Lock::Timeout "600";' | sudo tee /etc/apt/apt.conf.d/99-wait-for-lock > /dev/null
+          for attempt in 1 2 3; do
+            if pnpm --filter @recastflow/web exec playwright install --with-deps chromium; then exit 0; fi
+            echo "Playwright install failed (attempt $attempt of 3); retrying in 20 seconds"
+            sleep 20
+          done
+          exit 1
       - name: Install Playwright chromium
         if: runner.os != 'Linux'
         run: pnpm --filter @recastflow/web exec playwright install chromium
