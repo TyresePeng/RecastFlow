@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deployFiles, diffCompiled, rollbackLast } from '../src/deploy.js'
 import type { CompiledFile } from '../src/adapter.js'
 
@@ -63,6 +63,11 @@ describe('deployFiles', () => {
 })
 
 describe('rollbackLast', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
   it('restores the last backup and removes it', () => {
     setup('.claude/agents/a.md', 'v0')
     deployFiles(root, files('v1'))
@@ -90,5 +95,30 @@ describe('rollbackLast', () => {
     expect(rollbackLast(root)).toEqual(['.claude/agents/a.md'])
     expect(readFileSync(join(root, '.claude/agents/a.md'), 'utf8')).toBe('v0')
     expect(existsSync(join(root, '.caesarflow/backup'))).toBe(false)
+  })
+
+  // 备份目录名必须严格按部署先后递增（rollbackLast 按目录名排序取最后一层）：
+  // 同毫秒连续部署时先后不能由随机后缀的字典序决定——这里让先部署的后缀更大
+  it('rolls back in deploy order when two deploys land in the same millisecond', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0.9999999).mockReturnValueOnce(0.0000001)
+    setup('.claude/agents/a.md', 'v0')
+    deployFiles(root, files('v1'))
+    deployFiles(root, files('v2'))
+    expect(rollbackLast(root)).toEqual(['.claude/agents/a.md'])
+    expect(readFileSync(join(root, '.claude/agents/a.md'), 'utf8')).toBe('v1')
+  })
+
+  // 先后以部署顺序为准，而不是墙上时钟：时钟回拨后部署的备份仍是最新一层
+  it('rolls back in deploy order when the clock steps backwards between deploys', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-02T00:00:00.000Z'))
+    setup('.claude/agents/a.md', 'v0')
+    deployFiles(root, files('v1'))
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    deployFiles(root, files('v2'))
+    expect(rollbackLast(root)).toEqual(['.claude/agents/a.md'])
+    expect(readFileSync(join(root, '.claude/agents/a.md'), 'utf8')).toBe('v1')
   })
 })

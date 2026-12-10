@@ -8,6 +8,7 @@
  * 保持最小面。若未来某 target 需要特殊部署语义，再以策略参数回填。
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import type { Dirent } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { CompiledFile } from './adapter.js'
 
@@ -60,11 +61,46 @@ export type DeployResult = {
 }
 
 /**
+ * 备份目录名的时间戳部分，例如 `2026-01-01T00-00-00-000Z`。
+ */
+const STAMP_PATTERN = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z$/
+
+/**
+ * 解析备份目录名的时间戳（毫秒）。名字不合规（备份根下的杂散目录）时返回 NaN，
+ * 调用方的比较自然为 false，不影响新备份的编号。
+ */
+function stampMs(name: string): number {
+  const stamp = name.slice(0, name.lastIndexOf('-'))
+  if (!STAMP_PATTERN.test(stamp)) return NaN
+  return Date.parse(stamp.replace(/T(\d\d)-(\d\d)-(\d\d)-/, 'T$1:$2:$3.'))
+}
+
+/**
+ * 下一次备份目录的时间戳（毫秒）。rollbackLast 按目录名排序取最后一层，目录名
+ * 因此必须严格按部署先后递增，而墙上时钟给不出这个保证：连续部署可能落在同一
+ * 毫秒（先后退化成随机后缀的字典序），时钟也可能被回拨。故以现有备份中最大的
+ * 时间戳为下界，不够新就前移 1 毫秒——目录名只是排序 id，允许略超前于真实时间。
+ */
+function nextBackupMs(backupRoot: string): number {
+  let ms = Date.now()
+  // 备份根可能在读取前后被并发回滚删空移除：读不到就视为没有历史备份
+  let entries: Dirent[]
+  try { entries = readdirSync(backupRoot, { withFileTypes: true }) } catch { return ms }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const prev = stampMs(entry.name)
+    if (prev >= ms) ms = prev + 1
+  }
+  return ms
+}
+
+/**
  * 把编译产物写入用户项目。覆盖任何已存在文件前，先将其复制进备份目录
  * `.caesarflow/backup/<timestamp>-<rand>/`（保持相对路径结构），供 rollbackLast
  * 原样恢复。只有真正会被覆盖的文件才进备份——全新部署不产生备份目录。
  * 时间戳中的 `:` 与 `.` 替换为 `-`，避免 Windows 非法路径字符；再追加 4 个
- * 随机字符后缀，同毫秒连续部署不会碰撞，备份目录名即一次部署的稳定 id。
+ * 随机字符后缀，防止并发的两个部署同时创建同名目录。时间戳以现有备份为下界
+ * 严格递增（见 nextBackupMs），目录名即按部署先后排序，也是一次部署的稳定 id。
  * 全部路径先过 assertSafePath 再动盘：非法输入零落盘（无部分写入）。
  */
 export function deployFiles(projectRoot: string, compiled: CompiledFile[]): DeployResult {
@@ -73,7 +109,9 @@ export function deployFiles(projectRoot: string, compiled: CompiledFile[]): Depl
   let backupDir: string | null = null
   if (existing.length > 0) {
     const suffix = Math.random().toString(36).slice(2, 6)
-    backupDir = join(projectRoot, '.caesarflow/backup', `${new Date().toISOString().replace(/[:.]/g, '-')}-${suffix}`)
+    const backupRoot = join(projectRoot, '.caesarflow/backup')
+    const stamp = new Date(nextBackupMs(backupRoot)).toISOString().replace(/[:.]/g, '-')
+    backupDir = join(backupRoot, `${stamp}-${suffix}`)
     for (const f of existing) {
       const dst = join(backupDir, f.path)
       mkdirSync(dirname(dst), { recursive: true })
