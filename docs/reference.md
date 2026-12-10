@@ -380,13 +380,17 @@ pnpm -r test   # 按包跑测试
 
 ### npm 打包与发布
 
-在工作区根目录通过 `pnpm test`、`pnpm lint` 和 `pnpm e2e` 后，生成发布包：
+正式发版使用 [Release 工作流](../.github/workflows/release.yml)。首次使用前，在 npm 上创建对 `@recastflow` 的包有读写权限的访问令牌，并添加为 GitHub 仓库的机密 `NPM_TOKEN`（Settings → Secrets and variables → Actions）。
+
+之后每次发版，在仓库的 Actions 页面选择 "Release"，点击 "Run workflow"，输入新的版本号（例如 `1.0.1`）。工作流会校验版本号，修改四个包的版本，运行 lint 和单元测试，把版本修改提交到所选分支并打上 `v<版本>` 标签，然后按 `core` → `adapters` → `server` → `cli` 的顺序发布到 npm。版本号必须高于当前版本，并且没有发布过。发布中途失败时，用同一个版本号重新运行，已经在 npm 上的包会被跳过。发布后单独安装 CLI 即可，无需手动安装其余包。
+
+需要在本机检查发布包时，在工作区根目录通过 `pnpm test`、`pnpm lint` 和 `pnpm e2e` 后生成：
 
 ```bash
 pnpm run pack:release --pack-destination ./release
 ```
 
-该命令打包 `@recastflow/core`、`@recastflow/adapters`、`@recastflow/server` 和 `@recastflow/cli`。服务端 tarball 自带 Web 工作台，四个 tarball 都带许可证。首次发布前可把四个 tarball 一起交给 `npm install -g --ignore-scripts` 试装。验证后，用有 `@recastflow` 组织发布权限的 npm 账号按 `core` → `adapters` → `server` → `cli` 的顺序执行 `npm publish <tarball> --access public`。发布后单独安装 CLI 即可，无需手动安装其余包。
+该命令打包 `@recastflow/core`、`@recastflow/adapters`、`@recastflow/server` 和 `@recastflow/cli`。服务端 tarball 自带 Web 工作台，四个 tarball 都带许可证，可以把四个 tarball 一起交给 `npm install -g --ignore-scripts` 试装。
 
 npm 包页面的正文来自 [`packages/cli/README.md`](../packages/cli/README.md)。更新正文或包元数据后，需要发布新的 CLI 版本才会反映到 npm 页面。先用 `npm publish <tarball> --access public --tag next` 逐个发布，确认仅安装 CLI 的确可使用新版工作台，再用 `npm dist-tag add <package>@<version> latest` 按依赖顺序提升标签。
 

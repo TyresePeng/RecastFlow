@@ -1,0 +1,149 @@
+name: Release
+
+# Manual release: enter the version to publish and the workflow bumps the packages,
+# commits, tags and publishes them to npm.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, for example 1.0.1'
+        required: true
+        type: string
+
+# Pushing the version bump and the tag needs write access.
+permissions:
+  contents: write
+
+# Never run two releases at once, and never cancel one half way through.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish to npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - name: Check that the npm token is configured
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::The NPM_TOKEN repository secret is not set. Add an npm access token before starting a release."
+            exit 1
+          fi
+
+      - name: Set the release version
+        id: version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          packages=(core adapters server cli)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '$version' must have the form 1.0.1."
+            exit 1
+          fi
+          current="$(node -p "require('./packages/core/package.json').version")"
+          for package in "${packages[@]}"; do
+            other="$(node -p "require('./packages/$package/package.json').version")"
+            if [ "$other" != "$current" ]; then
+              echo "::error::The packages are on different versions ($current and $other). Put them on one version before releasing."
+              exit 1
+            fi
+          done
+          order="$(node -e '
+            const [current, next] = process.argv.slice(1).map(part => part.split(".").map(Number))
+            let order = "same"
+            for (let i = 0; i < 3 && order === "same"; i++) {
+              if (next[i] > current[i]) order = "higher"
+              if (next[i] < current[i]) order = "lower"
+            }
+            console.log(order)
+          ' "$current" "$version")"
+          case "$order" in
+            lower)
+              echo "::error::Version $version is not higher than the current version $current."
+              exit 1
+              ;;
+            higher)
+              # A version that is already on npm cannot be published again.
+              for package in "${packages[@]}"; do
+                if npm view "@recastflow/$package@$version" version >/dev/null 2>&1; then
+                  echo "::error::Version $version is already on npm for @recastflow/$package. Choose a higher version."
+                  exit 1
+                fi
+              done
+              # Replace only the version line so the rest of each file keeps its formatting.
+              node -e '
+                const { readFileSync, writeFileSync } = require("node:fs")
+                const [version] = process.argv.slice(1)
+                for (const name of ["core", "adapters", "server", "cli"]) {
+                  const file = `packages/${name}/package.json`
+                  const text = readFileSync(file, "utf8")
+                  writeFileSync(file, text.replace(/("version":\s*")[^"]+(")/, `$1${version}$2`))
+                }
+              ' "$version"
+              echo "Moved the packages from $current to $version."
+              ;;
+            same)
+              # The same version again resumes an interrupted release.
+              echo "The packages are already on $version."
+              ;;
+          esac
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+
+      - name: Commit the version and tag the release
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          files=(packages/core/package.json packages/adapters/package.json packages/server/package.json packages/cli/package.json)
+          if [ -n "$(git status --porcelain -- "${files[@]}")" ]; then
+            git add "${files[@]}"
+            git commit -m "Release v$version"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "The version bump is already committed."
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "Tag v$version already exists."
+          else
+            git tag "v$version"
+            git push origin "v$version"
+          fi
+
+      - run: pnpm run pack:release --pack-destination ./release
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          # Each package depends on the ones before it, so publish in this order.
+          for package in core adapters server cli; do
+            if npm view "@recastflow/$package@$version" version >/dev/null 2>&1; then
+              echo "@recastflow/$package@$version is already on npm, skipping it."
+              continue
+            fi
+            npm publish "./release/recastflow-$package-$version.tgz" --access public
+          done
