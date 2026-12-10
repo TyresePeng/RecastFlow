@@ -60,13 +60,13 @@ Deployment previews the changes before writing native CLI files into the current
 
 ## Monitor across projects
 
-Use `recastflow bind --global` to enable monitoring in your user-level CLI configuration, then open the multi-project workbench with `recastflow ui --global`. This mode also provides a user-level skill library for managing and deploying reusable skills to both CLIs.
+Use `recastflow bind --global` to enable monitoring in your user-level CLI configuration, then open the multi-project workbench with `recastflow ui --global`. This mode also provides a user-level skill library for managing and deploying reusable skills to both CLIs. Binding also configures token usage collection for Claude Code; restart Claude Code to apply it, or pass `--no-token-usage` to leave its telemetry settings untouched.
 
 | Command | Use it to |
 | --- | --- |
-| `recastflow doctor` | Diagnose global bindings and local service health. |
+| `recastflow doctor` | Diagnose global bindings, token usage collection, the recorder and local service health. |
 | `recastflow rollback` | Restore files overwritten by the last backed-up project deployment. |
-| `recastflow unbind --global` | Remove RecastFlow's user-level bindings while keeping session history. Run this before uninstalling if you enabled global monitoring. |
+| `recastflow unbind --global` | Remove RecastFlow's user-level bindings while keeping session history. Package managers do not run scripts on uninstall, so after you remove the package the recorder removes RecastFlow's own bindings by itself once a CLI event fires. Run this command to remove them right away. |
 
 Session logs stay on your machine, and the workbench listens only on `127.0.0.1`. Logs can include tool names, file paths, and truncated shell commands. See the [privacy details](https://github.com/TyresePeng/RecastFlow/blob/main/docs/reference.md#隐私边界).
 

@@ -6,9 +6,9 @@
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import type { FastifyInstance } from 'fastify'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildServer } from './server.js'
 import { writeJsonAtomic } from './storage.js'
@@ -360,6 +360,20 @@ async function runFromEnvironment(): Promise<void> {
   }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
+  // 由 recorder 的 runtime/service.mjs 唤起的服务，在启动器被删除（unbind，或包
+  // 卸载后 recorder 的自解绑）时随之退出，不留残留的后台进程。`ui --global`
+  // 直接拉起的服务没有这个启动器，不受影响。目录监听保证及时退出，慢轮询兜底。
+  const launcher = process.argv[1]
+  if (launcher !== undefined && basename(launcher) === 'service.mjs') {
+    const exited = (): void => { if (!existsSync(launcher)) shutdown() }
+    try {
+      const watcher = watch(dirname(launcher), exited)
+      watcher.on('error', () => {})
+      handle.server.addHook('onClose', async () => { watcher.close() })
+    } catch {}
+    const backstop = setInterval(exited, 30_000)
+    backstop.unref()
+  }
   process.once('exit', () => {
     // exit 钩子只能同步执行；清理仍严格校验 pid + startedAt 所有权。
     const paths = globalServicePaths()

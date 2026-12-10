@@ -83,4 +83,32 @@ describe('global recorder to server (e2e)', () => {
     expect((await (await fetch(`${url}/api/health`)).json() as { pid: number }).pid).toBe(runtime.pid)
     expect(existsSync(join(project, '.caesarflow'))).toBe(false)
   }, 20_000)
+
+  // unbind 与 recorder 自解绑都会删除 runtime/service.mjs：由它唤起的后台服务必须
+  // 随之退出，卸载后不留残留进程。
+  it('exits the recorder-started service once its launcher is removed', async () => {
+    const homeDir = join(root, 'home')
+    const project = join(root, 'project')
+    mkdirSync(project, { recursive: true })
+    bindGlobal({ homeDir, dataRoot, serverEntry, platform: 'linux' })
+    const first = spawnSync(process.execPath, [join(dataRoot, 'runtime', 'recorder.mjs'), 'claude'], {
+      input: JSON.stringify({ session_id: 'launcher', cwd: project, hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/tmp/a' } }),
+      cwd: project, encoding: 'utf8', timeout: 5_000,
+      env: { ...process.env, CAESARFLOW_HOME: dataRoot, CAESARFLOW_PORT: '0' },
+    })
+    expect(first.status, first.stderr).toBe(0)
+    const runtime = await waitForRuntime()
+    servicePid = runtime.pid
+
+    rmSync(join(dataRoot, 'runtime', 'service.mjs'), { force: true })
+    const deadline = Date.now() + 10_000
+    let alive = true
+    while (alive && Date.now() < deadline) {
+      try { process.kill(runtime.pid, 0) } catch { alive = false }
+      if (alive) await new Promise((resolveWait) => setTimeout(resolveWait, 100))
+    }
+    expect(alive).toBe(false)
+    expect(existsSync(join(dataRoot, 'runtime.json'))).toBe(false)
+    expect(existsSync(join(dataRoot, 'server.lock'))).toBe(false)
+  }, 30_000)
 })

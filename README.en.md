@@ -28,7 +28,7 @@ recastflow ui
 
 Use `--targets opencode` for OpenCode. `--ignore-scripts` skips install-time global setup. Leave the workbench running, start a fresh CLI session from another terminal in that project, and ask the agent to run your tests. Follow it in **Sessions**.
 
-For several projects and the Token dashboard, run `recastflow bind --global` and `recastflow ui --global`, then restart the CLI. See [global setup](docs/reference.md#全局安装与自动监控一次安装) and [Token collection](docs/reference.md#token-消耗) for OpenCode and Claude Code requirements.
+For several projects and the Token dashboard, run `recastflow bind --global` and `recastflow ui --global`, then restart the CLI. Token usage is collected for both OpenCode and Claude Code. See [global setup](docs/reference.md#全局安装与自动监控一次安装) and [Token collection](docs/reference.md#token-消耗) for details.
 
 After migrating from the previous npm package to `1.0.0`, run `recastflow ui --global` to switch to the updated service. [Migration steps](docs/reference.md#从旧包迁移后页面返回-404)
 

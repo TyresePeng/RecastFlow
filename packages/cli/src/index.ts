@@ -342,7 +342,9 @@ program
   .description('Bind recastflow monitoring to user-level CLI configuration')
   .option('--global', 'modify user-level Claude Code / opencode configuration')
   .option('--targets <targets>', 'comma-separated CLIs to instrument (default: claude-code,opencode)')
-  .action((opts: { global?: boolean; targets?: string }) => {
+  .option('--no-token-usage', 'do not configure Claude Code token usage collection')
+  .option('--port <port>', 'port of the local workbench that receives token usage', '4317')
+  .action((opts: { global?: boolean; targets?: string; tokenUsage?: boolean; port: string }) => {
     if (opts.global !== true) {
       console.error('error: bind requires --global (project-level binding remains available via observe)')
       process.exit(1)
@@ -353,9 +355,17 @@ program
       process.exit(1)
     }
     try {
-      const result = bindGlobal({ targets: parsed.targets as CliId[] })
+      const result = bindGlobal({ targets: parsed.targets as CliId[], tokenUsage: opts.tokenUsage, port: Number(opts.port) })
       console.log(`global monitoring bound: ${result.targets.join(', ')}`)
       console.log(`data: ${result.paths.dataRoot}`)
+      const tokenUsage = result.tokenUsage
+      if (tokenUsage?.status === 'managed') {
+        console.log(`token usage: Claude Code reports to ${tokenUsage.endpoint} (restart Claude Code to apply)`)
+      } else if (tokenUsage?.status === 'conflict') {
+        console.log(`token usage: not configured, Claude settings already define ${tokenUsage.keys.join(', ')}`)
+      } else if (tokenUsage?.status === 'disabled') {
+        console.log('token usage: disabled')
+      }
       console.log('open either CLI in any project; run "recastflow ui --global" to open the workbench')
     } catch (error: unknown) {
       console.error(`error: ${error instanceof Error ? error.message : String(error)}`)

@@ -92,11 +92,13 @@ node packages/cli/dist/index.js ui --global --no-open
 
 - **全局绑定**：postinstall（仅交互式用户全局安装、非 CI 时执行）把监控配置写到用户级位置——Claude Code 绑定 `~/.claude/settings.json`（合并写，保留用户全部既有配置，只替换带 recastflow 指纹的条目），opencode 绑定 `~/.config/opencode/plugins/caesarflow.ts`。不包装/替换 `claude` / `opencode` 可执行文件，终端、IDE、桌面应用启动方式均生效。
 - **稳定 shim**：绑定指向 `~/.caesarflow/` 下的版本无关 hook shim，npm 升级/重装原子替换 shim，hook 不因包目录变化失效。局部（项目内）依赖安装不触碰用户 CLI 配置。
+- **Token 采集随绑定配置**：绑定 Claude Code 时，`bind --global` 把官方遥测所需的 4 个环境变量写入 `~/.claude/settings.json` 的 `env`，重启 Claude Code 后开始上报用量。工作台使用其他端口时加 `--port <端口>`；不需要采集时加 `--no-token-usage`。细节见 [Token 消耗](#token-消耗)。
 - **opt-out**：`CAESARFLOW_AUTO_BIND=0` 或 `npm i -g --ignore-scripts` 可跳过绑定；用户全局配置损坏（坏 JSON）时安装器停止修改并给出诊断，绝不覆盖。
 - **集中事件存储**：会话事件按项目写入 `~/.caesarflow/projects/<projectId>/sessions/<sessionId>.jsonl`（项目 id = 目录名 slug + 路径短哈希，子目录启动不产生重复项目），项目元数据在同级 `project.json`——用户仓库内零监控文件。
 - **懒启动**：hook 先落盘事件，再以 detached 方式尝试拉起本地服务（原子锁保证并发只起一个；`~/.caesarflow/runtime.json` 记录 pid/端口/版本）。服务未启动或崩溃不影响监控落盘，下次事件自愈，重启后完整恢复历史。唤起使用 bind 时固化在 `install.json` 的 node 绝对路径（opencode 宿主是独立二进制、`execPath` 不是 node 也能正确唤起）；服务输出记录在 `~/.caesarflow/logs/service.log`。
 - **登录自启（macOS / Windows）**：`bind --global` 同时安装平台自启——macOS 为 LaunchAgent（`~/Library/LaunchAgents/com.caesarflow.service.plist`，`RunAtLoad` 登录即起 + 异常退出自动拉起）；Windows 为启动文件夹 VBS 隐藏守护（服务崩溃 3s / 正常退出 30s 自动重拉，`unbind` 删除文件后守护自尽）。两者均无需管理员权限，重启电脑后 4317 工作台无需任何操作即可访问；`unbind --global` 一并卸载，`doctor` 的 `autostart` 检查项报告其状态。Linux 暂不支持登录自启（懒启动兜底）。
-- **诊断与卸载**：`recastflow doctor` 检查绑定、Node、目录权限、自启与服务健康；卸载前用 `recastflow unbind --global` 精确移除自有配置，保留用户其他配置和历史日志。
+- **诊断**：`recastflow doctor` 检查绑定、Node 版本、全局配置、Token 采集、采集器状态、目录权限、自启与服务健康，任一项失败时退出码为 1。采集器丢弃事件时（例如 `~/.caesarflow/config.json` 损坏或目录不可写），会把原因写到 `~/.caesarflow/logs/recorder-error-<cli>.json`，由 `recorder` 检查项报告；恢复写入后该文件自动清除。
+- **卸载**：`recastflow unbind --global` 立即移除 RecastFlow 写入的 hooks、插件、自启项和托管的 Claude Code 环境变量，保留其他配置和历史日志。npm、pnpm 和 yarn 在卸载包时不执行任何脚本，所以直接卸载不会当场清理绑定：包目录消失后，采集器在下一次 CLI 事件时开始计时，约 60 秒后的下一次事件会自动移除这些条目并停止后台服务（历史日志保留）。之后如果不再使用 CLI，残留的绑定会保持原状。升级或重装后重新运行 `recastflow bind --global`。
 
 ## Token 消耗
 
@@ -105,7 +107,7 @@ node packages/cli/dist/index.js ui --global --no-open
 概览的「今日新开主会话」以本地日期为准。全局采集器收到 OpenCode 明确上报的父会话 ID 后，会将子会话归在主会话下；旧日志没有这个字段时仍独立显示。子会话的实际用量仍计入 Token 报表。升级后请用新版 `recastflow bind --global` 刷新采集器，并重启 OpenCode。
 
 - **OpenCode**。使用新版执行 `recastflow bind --global` 更新采集器，重启 OpenCode 后开始记录。
-- **Claude Code**。先启动新版 `recastflow ui --global`。在启动 Claude Code 的环境中设置以下变量，将官方请求日志发送到本地工作台。如工作台使用其他端口，请替换 `4317`。已有的 OpenTelemetry 配置应以实际使用的接收端为准。
+- **Claude Code**。`recastflow bind --global` 把以下 4 个变量写入 `~/.claude/settings.json` 的 `env`，重启 Claude Code 后生效，无需手工配置。工作台使用其他端口时，用 `recastflow bind --global --port <端口>` 写入对应地址；不需要采集时用 `recastflow bind --global --no-token-usage` 关闭。
 
 ```dotenv
 CLAUDE_CODE_ENABLE_TELEMETRY=1
@@ -114,13 +116,17 @@ OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json
 OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4317/api/token-usage/otlp/v1/logs
 ```
 
-接收端只保存能匹配到本地 Claude Code 会话的用量字段。总 Token 优先使用 CLI 上报的总数，否则按输入、输出、缓存读写和单独上报的推理用量汇总。看板反映已捕获的请求用量。
+`settings.json` 中如果已有不是 RecastFlow 写入的同名变量，工具保持它们不变，`bind` 会提示冲突，`doctor` 的 `token-usage` 检查项也会报告。这时用量发送到你配置的接收端，请以实际使用的接收端为准。上述变量已在 Claude Code 2.1.270（Windows）上验证可以把请求日志发送到工作台，其他版本和平台尚未逐一验证；`doctor` 的 `token-usage` 检查只核对配置，数据是否到达以工作台为准。
+
+接收端只保存能匹配到本地 Claude Code 会话的用量字段（模型、输入、输出和缓存 token 数）。总 Token 优先使用 CLI 上报的总数，否则按输入、输出、缓存读写和单独上报的推理用量汇总。看板反映已捕获的请求用量。
 
 ## 隐私边界
 
 全局观测的技能使用统计记录 CLI 技能工具显式提供的技能名称、调用 ID 和成功信号，不保存其他技能调用参数或返回内容。概览支持近 7 / 30 个 UTC 日、按项目和 CLI 查看。Claude Code 的成功工具回调和 OpenCode 的 `completed` 状态均可用于确认加载，须与同一会话中的技能调用匹配。已安装用户升级后可运行 `recastflow bind --global` 刷新采集器，并重启 OpenCode 以重载插件。旧日志不补计。
 
 监控日志不直接采集对话正文、文件正文或工具输出，但会记录工具名、调用 ID、文件路径、搜索词和范围、Bash 命令前 200 个字符及简短用途说明、CLI 提供的结果状态和退出码，以及节点和会话状态。路径与命令参数可能含敏感文本，截断不等于脱敏。监控日志保存在本机，工作台只监听 `127.0.0.1`。
+
+启用 Claude Code Token 采集后，Claude Code 的遥测日志会经本机回环地址发送到工作台，其中的事件带有提示词和回复正文。工作台只提取每次请求的模型和 token 数，其余内容不写入磁盘。
 
 ## 观察流语义
 
@@ -367,6 +373,8 @@ pnpm e2e       # Playwright 冒烟（根脚本转发到 web 包；需先 pnpm bu
 pnpm -r test   # 按包跑测试
 ```
 
+推送到 GitHub 的提交和 pull request 会运行 [CI 工作流](../.github/workflows/ci.yml)：在 Ubuntu 上执行 lint，在 Ubuntu 和 Windows 上安装依赖、运行单元测试和端到端测试。
+
 - TypeScript strict + ESM（NodeNext），相对导入一律带 `.js` 后缀
 - DSL 用 Zod，测试用 vitest；web 组件测试用 vitest + jsdom，e2e 用 Playwright（单列，不计入 vitest 门禁——冒烟需真实 server 与浏览器）
 
@@ -395,7 +403,7 @@ npm 包页面的正文来自 [`packages/cli/README.md`](../packages/cli/README.m
 - **GitHub 导入的 URL 简化**：`/tree/` 形态的 ref 只取单段（分支名含斜杠的仓库请用短格式 + 显式 ref 参数）；仅支持公开仓库直连（私有仓经 env token）；不支持 Claude 插件 marketplace 等非 `SKILL.md` 布局的仓库。
 - **hook 事件不带 pipeline 归属**：事件只含 `{ts, event, node}`，运行详情页对无归属会话按「节点名 ⊆ 某 pipeline 节点集」唯一命中反推画布（0/多候选降级为观察流画布兜底）；归属归因本体留给后续计划。
 - **分支条件是 prompt/CLI 指令级软约束**：`when: on-success / on-failure` 编译进入口命令文本，依赖 CLI 遵循指令——不是运行时强制调度；不要把它当作事务性分支保证。
-- **全局绑定需显式 unbind**：卸载前运行 `recastflow unbind --global`。`verify:hooks` 是项目级 CLI 冒烟检查，要求同一会话出现配对的节点起止事件，报告保存在本次临时项目中。`--dry-run` 仍会向临时项目部署，但跳过轮询和报告。自动化录制器测试使用模拟事件，不能替代在真实 Claude Code 和 OpenCode 上分别验证全局绑定、退出与恢复。
+- **卸载后的自动清理依赖 CLI 事件**：npm、pnpm 和 yarn 不执行卸载脚本。卸载包之后，要等下一次 Claude Code 或 OpenCode 事件触发采集器，再经过约 60 秒的宽限期，全局绑定才会自动移除；这期间不再使用 CLI 时，绑定会一直保留。希望立即清理时运行 `recastflow unbind --global`。`verify:hooks` 是项目级 CLI 冒烟检查，要求同一会话出现配对的节点起止事件，报告保存在本次临时项目中。`--dry-run` 仍会向临时项目部署，但跳过轮询和报告。自动化录制器测试使用模拟事件，不能替代在真实 Claude Code 和 OpenCode 上分别验证全局绑定、退出与恢复。
 - **单项目激活制下 activate 影响所有已连接客户端**：`recastflow ui --projects` 多根模式的切换是 server 全局状态（多标签页共享同一激活根）；全局库模式下流水线/技能与项目解耦，`--global` 服务的 activate 仅做存在性校验（兼容端点）。
 - **会话终态依赖 CLI 生命周期信号**：opencode 侧 `session.status`（busy/idle）与 claude 侧 `SessionEnd`/resume 上报终态与复活（session_active）；进程被 kill -9 / 断电等收不到信号的退出仍无终态——列表 UI 对超过 30 分钟无事件的「运行中」会话降级显示为「未知」兜底。
 

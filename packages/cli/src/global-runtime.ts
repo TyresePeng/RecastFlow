@@ -5,6 +5,7 @@
  * Claude Code 直接执行 recorder，opencode 从全局插件导入同一份 recorder；
  * 事件持久化不依赖 npm 包目录，升级时只需原子替换稳定 shim。
  */
+import { BOOTSTRAP_AGENTS_END, BOOTSTRAP_AGENTS_START } from '@recastflow/adapters'
 
 export const GLOBAL_FINGERPRINT = 'caesarflow:managed global-v1'
 export const GLOBAL_COMMAND_FINGERPRINT = 'caesarflow:managed-global-v1'
@@ -23,10 +24,9 @@ export const RECORDER_SOURCE = String.raw`#!/usr/bin/env node
 // caesarflow:managed global-v1
 // Shared, dependency-free recorder for Claude Code and opencode.
 // Privacy: tool names, paths and truncated commands only; never conversation/file content.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync,
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -35,6 +35,13 @@ import { basename, dirname, join, parse, resolve } from 'node:path'
 const COMMAND_LIMIT = 200
 const DESCRIPTION_LIMIT = 160
 const CLI_IDS = ['claude-code', 'opencode']
+const UNINSTALL_GRACE_MS = 60000
+const FINGERPRINTS = ${JSON.stringify([GLOBAL_FINGERPRINT, GLOBAL_COMMAND_FINGERPRINT, BOOTSTRAP_COMMAND_FINGERPRINT])}
+const AGENTS_START = ${JSON.stringify(BOOTSTRAP_AGENTS_START)}
+const AGENTS_END = ${JSON.stringify(BOOTSTRAP_AGENTS_END)}
+const LAUNCH_AGENT_LABEL = 'com.caesarflow.service'
+const WIN_AUTOSTART_FILENAME = 'caesarflow-service.vbs'
+const BOOTSTRAP_STUB = '#!/usr/bin/env node\n// caesarflow:bootstrap (unbound: the recastflow package was removed)\n'
 const rootDirectory = () => resolve(process.env.CAESARFLOW_HOME || join(homedir(), '.caesarflow'))
 const nowIso = () => new Date().toISOString()
 const asNonEmptyString = (value) => typeof value === 'string' && value.length > 0 ? value : null
@@ -78,7 +85,10 @@ function defaultConfig() {
 function readConfig() {
   const file = join(rootDirectory(), 'config.json')
   if (!existsSync(file)) return defaultConfig()
-  const value = readJson(file)
+  let value
+  try { value = readJson(file) } catch (error) {
+    throw new Error('cannot read ' + file + ': ' + (error && error.message ? error.message : error))
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return defaultConfig()
   const enabledTargets = Array.isArray(value.enabledTargets)
     ? value.enabledTargets.filter((target) => CLI_IDS.includes(target))
@@ -112,6 +122,158 @@ function atomicJson(file, value) {
     try { if (existsSync(temporary)) rmSync(temporary, { force: true }) } catch {}
     throw error
   }
+}
+
+function readManifest(root) {
+  try { return JSON.parse(readFileSync(join(root, 'install.json'), 'utf8')) } catch { return null }
+}
+
+function markerAlive(marker) {
+  try {
+    if (typeof marker.file === 'string') return existsSync(marker.file)
+    if (typeof marker.dir !== 'string' || typeof marker.prefix !== 'string') return false
+    return readdirSync(marker.dir).some((name) => name.startsWith(marker.prefix))
+  } catch { return false }
+}
+
+// npm / pnpm / yarn 都不会在卸载时执行任何脚本，所以「包已被卸载」只能由 recorder
+// 自己发现：install.json 记录着绑定时的安装标记，标记全部消失即视为已卸载。
+// 没有标记的旧清单永远按「仍安装」处理；标记消失后还要跨过宽限期才动手，
+// 避免升级过程中包目录短暂缺席被误判。
+function installPresent(root) {
+  const manifest = readManifest(root)
+  if (!manifest || !Array.isArray(manifest.markers) || manifest.markers.length === 0) return true
+  const sighting = join(root, 'runtime', 'uninstall.json')
+  if (manifest.markers.some(markerAlive)) {
+    try { rmSync(sighting, { force: true }) } catch {}
+    return true
+  }
+  let firstSeen = NaN
+  try { firstSeen = Date.parse(JSON.parse(readFileSync(sighting, 'utf8')).firstSeen) } catch {}
+  if (Number.isFinite(firstSeen) && Date.now() - firstSeen >= UNINSTALL_GRACE_MS) return false
+  try {
+    mkdirSync(dirname(sighting), { recursive: true })
+    if (!Number.isFinite(firstSeen)) writeFileSync(sighting, JSON.stringify({ firstSeen: new Date().toISOString() }) + '\n')
+  } catch {}
+  return true
+}
+
+function owns(entry) {
+  if (!entry || typeof entry !== 'object') return false
+  const text = JSON.stringify(entry)
+  return FINGERPRINTS.some((mark) => text.includes(mark))
+}
+
+// 只移除带 recastflow 指纹的 hook 条目和仍然归本工具所有的 env 键；文件不是
+// 合法 JSON 时原样保留（不让一个已经损坏的文件变得更糟）。
+function unbindClaudeSettings(root, file, managedEnv) {
+  if (!existsSync(file)) return
+  const original = readFileSync(file, 'utf8')
+  let settings
+  try { settings = JSON.parse(original) } catch { return }
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return
+  let changed = false
+  if (settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks)) {
+    for (const event of Object.keys(settings.hooks)) {
+      const entries = settings.hooks[event]
+      if (!Array.isArray(entries)) continue
+      const kept = entries.filter((entry) => !owns(entry))
+      if (kept.length === entries.length) continue
+      changed = true
+      if (kept.length === 0) delete settings.hooks[event]
+      else settings.hooks[event] = kept
+    }
+    if (Object.keys(settings.hooks).length === 0) delete settings.hooks
+  }
+  if (managedEnv && typeof managedEnv === 'object' && settings.env && typeof settings.env === 'object'
+    && !Array.isArray(settings.env)) {
+    for (const key of Object.keys(managedEnv)) {
+      if (settings.env[key] === managedEnv[key]) { delete settings.env[key]; changed = true }
+    }
+    if (Object.keys(settings.env).length === 0) delete settings.env
+  }
+  if (!changed) return
+  try {
+    const backup = join(root, 'backups', 'self-unbind-' + new Date().toISOString().replace(/[:.]/g, '-'))
+    mkdirSync(backup, { recursive: true })
+    writeFileSync(join(backup, 'claude-settings.json'), original, 'utf8')
+  } catch {}
+  const temporary = file + '.' + process.pid + '.tmp'
+  try {
+    writeFileSync(temporary, JSON.stringify(settings, null, 2) + '\n', 'utf8')
+    renameSync(temporary, file)
+  } catch {
+    try { rmSync(temporary, { force: true }) } catch {}
+  }
+}
+
+function unbindOpenCode(home) {
+  const opencode = join(home, '.config', 'opencode')
+  const plugin = join(opencode, 'plugins', 'caesarflow.ts')
+  try {
+    if (existsSync(plugin) && readFileSync(plugin, 'utf8').includes(FINGERPRINTS[0])) rmSync(plugin, { force: true })
+  } catch {}
+  const agents = join(opencode, 'AGENTS.md')
+  try {
+    if (!existsSync(agents)) return
+    const existing = readFileSync(agents, 'utf8')
+    const start = existing.indexOf(AGENTS_START)
+    if (start === -1) return
+    const end = existing.indexOf(AGENTS_END, start)
+    const head = existing.slice(0, start).replace(/\s+$/, '')
+    const tail = end === -1 ? '' : existing.slice(end + AGENTS_END.length).replace(/^\s+/, '').replace(/\s+$/, '')
+    const parts = [head, tail].filter((part) => part.length > 0)
+    if (parts.length === 0) rmSync(agents, { force: true })
+    else writeFileSync(agents, parts.join('\n\n') + '\n', 'utf8')
+  } catch {}
+}
+
+function unbindAutostart(home) {
+  const plist = join(home, 'Library', 'LaunchAgents', LAUNCH_AGENT_LABEL + '.plist')
+  try {
+    if (existsSync(plist) && readFileSync(plist, 'utf8').includes(LAUNCH_AGENT_LABEL)) {
+      rmSync(plist, { force: true })
+      if (process.platform === 'darwin') {
+        try {
+          spawnSync('launchctl', ['bootout', 'gui/' + (process.getuid ? process.getuid() : 501) + '/' + LAUNCH_AGENT_LABEL], { timeout: 5000 })
+        } catch {}
+      }
+    }
+  } catch {}
+  const vbs = join(home, 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', WIN_AUTOSTART_FILENAME)
+  try {
+    if (existsSync(vbs) && readFileSync(vbs, 'utf8').includes(FINGERPRINTS[0])) rmSync(vbs, { force: true })
+  } catch {}
+}
+
+// 包已被卸载：移除本工具写进用户 CLI 配置的全部条目。每一步都是尽力而为，
+// 任何一步失败都不影响其余步骤，也绝不抛给宿主 CLI。
+function selfUnbind(root, manifest) {
+  const home = typeof manifest.home === 'string' && manifest.home ? manifest.home : homedir()
+  unbindClaudeSettings(root, join(home, '.claude', 'settings.json'), manifest.managedEnv)
+  unbindOpenCode(home)
+  unbindAutostart(home)
+  try {
+    const file = join(root, 'config.json')
+    let config = null
+    try { config = readJson(file) } catch {}
+    if (!config || typeof config !== 'object' || Array.isArray(config)) config = defaultConfig()
+    config.version = 1
+    config.enabledTargets = []
+    atomicJson(file, config)
+  } catch {}
+  for (const name of ['service.mjs', 'uninstall.json']) {
+    try { rmSync(join(root, 'runtime', name), { force: true }) } catch {}
+  }
+  try { rmSync(join(root, 'install.json'), { force: true }) } catch {}
+  // 运行中的 Claude Code 会话在启动时快照了 hook 命令：recorder.mjs 保留（配置
+  // 已清空，之后每次调用直接返回），bootstrap.mjs 换成无操作的占位文件。
+  try { writeFileSync(join(root, 'runtime', 'bootstrap.mjs'), BOOTSTRAP_STUB, 'utf8') } catch {}
+  try {
+    mkdirSync(join(root, 'logs'), { recursive: true })
+    appendFileSync(join(root, 'logs', 'service.log'),
+      '[' + nowIso() + '] recastflow: the installed package was removed; global bindings were removed. Run "recastflow bind --global" after reinstalling.\n', 'utf8')
+  } catch {}
 }
 
 function processAlive(pid) {
@@ -228,6 +390,10 @@ const recordedParents = new Map()
 function writeEvent({ cli, sessionId, cwd, event, onlyIfNew = false, skipIfLast = null }) {
   const config = readConfig()
   if (!config.enabledTargets.includes(cli) || excluded(cwd, config.exclude)) return false
+  if (!installPresent(rootDirectory())) {
+    try { selfUnbind(rootDirectory(), readManifest(rootDirectory()) || {}) } catch {}
+    return false
+  }
   const root = findProjectRoot(cwd)
   if (excluded(root, config.exclude)) return false
   const id = projectId(root)
@@ -284,8 +450,29 @@ function writeEvent({ cli, sessionId, cwd, event, onlyIfNew = false, skipIfLast 
   const records = needsStart ? [start, event] : [event]
   appendFileSync(file, records.map((item) => JSON.stringify(item)).join('\n') + '\n', 'utf8')
   if (event.event === 'session_parent') rememberParent(file, event.parentId)
+  clearFailure(cli)
   wakeService()
   return true
+}
+
+// recorder 的任何失败都对宿主 CLI 静默（hook 永远以 0 退出，绝不打断用户会话），
+// 所以「事件被丢弃」这件事必须自己留痕：logs/recorder-error-<cli>.json 记录最近一次
+// 失败及其连续丢弃数，供 recastflow doctor 读取；下一次成功写入后清除。
+// 状态文件本身写不出来时同样保持静默。
+function reportFailure(cli, error) {
+  try {
+    const file = join(rootDirectory(), 'logs', 'recorder-error-' + cli + '.json')
+    let previous = null
+    try { previous = readJson(file) } catch {}
+    const message = String(error && error.message ? error.message : error).slice(0, 500)
+    const dropped = previous && previous.message === message && Number.isSafeInteger(previous.dropped) ? previous.dropped + 1 : 1
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify({ cli, at: nowIso(), message, dropped }, null, 2) + '\n', 'utf8')
+  } catch {}
+}
+
+function clearFailure(cli) {
+  try { rmSync(join(rootDirectory(), 'logs', 'recorder-error-' + cli + '.json'), { force: true }) } catch {}
 }
 
 function rememberParent(file, parentId) {
@@ -350,7 +537,8 @@ export async function recordClaudePayload(payload) {
       }
     }
     return event ? writeEvent({ cli: 'claude-code', sessionId, cwd, event }) : false
-  } catch {
+  } catch (error) {
+    reportFailure('claude-code', error)
     return false
   }
 }
@@ -489,7 +677,8 @@ export async function recordOpencode(payload) {
       }
     }
     return writeEvent({ cli: 'opencode', sessionId, cwd, event })
-  } catch {
+  } catch (error) {
+    reportFailure('opencode', error)
     return false
   }
 }
