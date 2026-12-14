@@ -315,9 +315,30 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
     label: 检查实施失败原因
 ```
 
-人工确认由宿主 CLI 遵循生成的指令，RecastFlow 服务不会强制挂起执行；OpenCode 适配器不采集 `gate_wait` / `gate_pass`。可直接校验的示例见 [`example.cf.yaml`](../pipelines/example.cf.yaml) 和 [`branching-example.cf.yaml`](../pipelines/branching-example.cf.yaml)。
+控制流可以引用一层 `group`：
 
-### 节点四类型
+```yaml
+maxParallel: 4
+inputs:
+  - { name: services, type: list, required: true }
+nodes:
+  - { id: deploy-each, type: foreach, over: services, as: service, maxParallel: 2, body: deploy-one }
+  - { id: upgrade, type: loop, max: 3, until: { node: compile, verify: pass }, body: upgrade-one }
+edges: [[deploy-each, upgrade]]
+groups:
+  - id: deploy-one
+    nodes:
+      - { id: deploy-service, type: agent, template: implementer }
+  - id: upgrade-one
+    nodes:
+      - { id: compile, type: command, command: pnpm build, verify: [pnpm test] }
+```
+
+group 只能嵌套一层，内部只允许 `agent`、`skill`、`gate`、`command`；所有 scope 的节点 id 全局唯一。画布只显示顶层控制节点。已从 YAML 载入的 foreach/loop 可以在属性面板编辑来源、别名、并发/轮数、body 和 until；新建控制节点以及新建或编辑 group 内部节点仍需使用 YAML。
+
+人工确认由宿主 CLI 遵循生成的指令，RecastFlow 服务不会强制挂起执行；OpenCode 适配器不采集 `gate_wait` / `gate_pass`。基础示例见 [`example.cf.yaml`](../pipelines/example.cf.yaml)，条件分支见 [`branching-example.cf.yaml`](../pipelines/branching-example.cf.yaml)，运行时字段和控制流见 [`runtime-control.cf.yaml`](../pipelines/runtime-control.cf.yaml)；三者都可以直接校验。
+
+### 节点类型
 
 | type | 语义 | 编译产物（claude-code） | 必填特有字段 |
 |---|---|---|---|
@@ -325,6 +346,8 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
 | `skill` | 复用已有 skill 工作流 | skill 引用/安装 | — |
 | `gate` | 人工审批卡点 | 入口 command 的审批提示 | `mode: human \| auto` |
 | `command` | 注入原生命令（如 `git commit`） | 入口 command 片段 | `command: "..."` |
+| `foreach` | 对列表输入或上游输出的每一项执行 group | 入口 command 的循环说明 | `over`、`body` |
+| `loop` | 重复执行 group，直到验收通过或达到轮数 | 入口 command 的循环说明 | `max`、`body` |
 
 ### 字段说明
 
@@ -332,23 +355,73 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
 
 **节点**：`id`（唯一）、`type`、`template`（内置模板名或项目已有 agent 引用）、`model`（可选）、`tools`（可选白名单）、`mode`（仅 gate）、`command`（仅 command）。
 
+**运行时顶层字段**：
+
+- `inputs`：非空输入声明列表。每项包含 `name`、可选 `description`、`type: string | list`（默认 `string`）、`required` 和 `default`。`name` 遵循 id 命名规则；`required: true` 与 `default` 互斥；`list` 输入不能设置 `default`。
+- `env`：非空环境变量声明列表。每项包含 `name`、可选 `description` 和 `required`；名字必须匹配 `^[A-Z][A-Z0-9_]{0,63}$`。这里只声明名字，值由运行环境提供。
+- `verify`：非空命令列表，作为整条流水线完成后的验收命令。
+- `maxParallel`：顶层最大并发数，整数 `1..64`，缺省为 `1`。
+- `groups`：可选步骤组列表，每组包含 `id`、可选 `description`、非空 `nodes` 和默认 `[]` 的 `edges`。
+
+**节点运行时字段**：
+
+- `instructions`：非空任务说明，仅适用于 agent 和 skill。
+- `verify`：非空验收命令列表，适用于 agent、skill 和 command。
+- `outputs`：非空产出声明列表，适用于 agent、skill 和 command。每项包含唯一的 `name`、可选 `description` 和 `type: string | number | boolean | json`。
+- `retry`：重试策略，适用于 agent、skill 和 command。`max` 是 `1..10` 的额外重试次数；`on` 可为 `always` 或 `transient`；`backoffMs` 是不小于 0 的整数。
+- `timeoutMs`：正整数毫秒超时，适用于 agent、skill 和 command。
+- `continueOnError`：失败后是否继续下游步骤，适用于 agent、skill 和 command。
+- `provider`：模型提供方，仅适用于 agent。
+- foreach：`over` 是 list 输入名或 `output:<node>.<key>`；可选 `as`；可选 `maxParallel` 为 `1..64`；`body` 引用 group id。
+- loop：`max` 为 `1..100`；可选 `until: { node, verify: pass }`；`body` 引用 group id。
+
 **命名规则**：`id` 与 `name` 必须匹配 `^[a-z][a-z0-9-]*$`（小写字母开头，小写字母/数字/连字符）——它们会出现在生成的文件名与命令名中，必须跨平台安全。
 
 **边条件**：旧 `[from, to]` 二元组保持兼容，等价于 `when: 'always'`；新对象形式 `{ from, to, when?, label? }` 支持 `always / on-success / on-failure`。条件边编译为**入口命令内的明确 CLI 指令**（例如"仅在 verify 失败后进入 rollback 路径"）——这是 CLI 指令级软约束，不是 RecastFlow 服务端调度；运行图只高亮实际收到事件的节点，未触发的条件路径保持未执行。第一版不支持任意表达式、变量求值或外部审批结果；同一对节点的重复边、非法条件组合在图校验阶段拒绝。
+
+**输入占位符**：使用 `${input.<name>}` 引用已声明的字符串输入，只能出现在 `command`、`verify` 命令和 `instructions` 中。名字必须对应 `inputs` 中的声明；`list` 输入不能放进占位符；`${input.` 写法不完整也会报错。其他 `${...}`（例如 shell 的 `${HOME}`）原样保留。当前校验器尚未检查 group 边的 `label`，不要在该位置使用输入占位符。RecastFlow 不在部署时替换占位符，而是在生成的入口指令中要求宿主 CLI 收集并传递输入。应先声明输入，再在步骤里引用；网页编辑器在草稿不合法时会阻止继续图形编辑，需要撤销后重来。
+
+**当前编译支持边界**：schema 接受字段不等于 RecastFlow 已有执行引擎。`instructions` 会进入 agent/skill 定义；节点 `verify`、`outputs`、`retry`、`timeoutMs`、`continueOnError`，以及输入、环境变量、条件边、group/控制节点和流水线 `verify` 会编译成宿主 CLI 的文字指令。Claude Code agent 会接收 `model`/`tools` frontmatter；OpenCode 因原生格式语义不同，当前不映射这两个字段。顶层和 foreach 的 `maxParallel` 以及 `provider` 当前只保留在 DSL/IR 中，不写入部署产物。占位符由宿主按文字指令传递，不是 RecastFlow 的字符串替换。真正的调度、验收、重试、超时、并发限制和恢复将在未来版本提供。
+
+**网页编辑边界**：输入声明和普通节点的 instructions、verify、outputs、retry、timeout、continue-on-error、provider 可在属性面板编辑。`env`、流水线级 `verify`、顶层 `maxParallel`、group 结构和控制节点的创建仍需使用 YAML。
 
 ### 校验
 
 `recastflow validate` 依次执行三层检查：
 
-1. **形状**（zod schema，`.strict()` 拒绝未知键，拼写错误直接报错）
+1. **形状**（zod schema，`.strict()` 拒绝未知键，拼写错误直接报错）：字段出现在不适用的节点类型上、声明名字重复、输入同时设置 `required: true` 与 `default` 都会被拒绝
 2. **图语义**（`validateGraph`）：
    - `DUPLICATE_ID` — 节点 id 重复
    - `EDGE_UNKNOWN_NODE` — 边引用了不存在的节点
    - `CYCLE` — 图中存在环（含自环），DFS 检测并输出环路径
    - `ORPHAN_NODE` — 孤立节点（仅警告，不阻塞）
+   - `UNKNOWN_INPUT` — 占位符引用了未声明的输入
+   - `LIST_INPUT_PLACEHOLDER` — 列表输入被用于字符串占位符
+   - `MALFORMED_PLACEHOLDER` — `${input.` 占位符写法不完整或名字非法
+   - `PLACEHOLDER_NOT_ALLOWED` — 输入占位符出现在不允许的位置
+   - `DUPLICATE_EDGE` — 同一 scope 内存在重复边
+   - `INVALID_BRANCH` — 同一节点混用无条件边和条件出边
+   - `DUPLICATE_GROUP` / `UNKNOWN_GROUP` — group id 重复或控制节点引用不存在的 group
+   - `CONTROL_IN_GROUP` — group 内包含 foreach/loop
+   - `INVALID_FOREACH_SOURCE` — foreach 来源不是 list 输入或拓扑上游已声明输出
+   - `INVALID_LOOP_UNTIL` — loop 的 until 不是 body 中带 verify 的节点
 3. **编译期**（`checkTemplates`）：agent / skill 节点的 `template` 必须命中内置模板表或项目内已有文件。依赖真实项目上下文，故在 `deploy` 写盘前执行：缺失模板整单拒绝、零落盘；`recastflow validate` 覆盖第 1、2 层
 
 输出纪律：结果走 stdout（`OK <file> (N nodes, M edges)`），问题走 stderr（`INVALID` / `warning [CODE] msg` / `- [CODE] msg`）；无效文件退出码 `1`。
+
+### 查看运行计划
+
+当前版本提供只读计划命令，不执行任何任务：
+
+```bash
+recastflow run pipelines/example.cf.yaml --plan
+recastflow run pipelines/example.cf.yaml --plan --target opencode --json
+recastflow run pipelines/example.cf.yaml --plan --cwd /path/to/project
+```
+
+计划摘要按拓扑顺序列出 executor、command/gate 信息、agent/skill 模板/模型/工具、节点验收命令、foreach/loop 的 body，以及规范化 `PipelineIR` 的 SHA-256 `irHash`。摘要不展开 inputs、env、instructions、outputs、retry、timeoutMs 或 continueOnError；完整声明仍以 YAML 为准。`irHash` 基于规范化 IR 计算，覆盖的策略数据比摘要更多。`--target` 缺省取流水线 `targets[0]`，并且必须属于该流水线。`--json` 只向 stdout 输出 JSON，警告写 stderr。无效 DSL、文件或 target 退出码为 `2`。
+
+不带 `--plan` 时命令退出码为 `1` 并提示执行能力尚未提供；真正运行、重试、人工 gate、foreach/loop 动态展开和恢复属于未来版本。
 
 ## Monorepo 结构
 
@@ -356,7 +429,7 @@ edges:                            # 旧二元组 = 无条件顺序依赖（when:
 packages/
   core/       @recastflow/core      DSL schema、图校验、加载器、会话模型（tool 事件）、adapter 契约 + topoOrder + 通用 diff/deploy/backup/rollback + 观察固化 captureToPipeline（纯逻辑，无 IO）
   adapters/   @recastflow/adapters  claude-code / opencode 编译器 + hooks v2 全量工具遥测 + 内置模板（4 套 pipeline / 13 agent / skills）+ 技能本地化 + detect + 契约测试
-  cli/        @recastflow/cli       recastflow 命令行入口（bin: recastflow；含 observe 命令）
+  cli/        @recastflow/cli       recastflow 命令行入口（bin: recastflow；含 observe 与只读 run --plan）
   server/     @recastflow/server    fastify REST（pipelines/sessions/skills）+ chokidar 会话聚合 + SSE 实时推送
   web/        @recastflow/web       Vue 3 + Vue Flow 画布（含观察流画布、技能库、固化为流程）
 ```

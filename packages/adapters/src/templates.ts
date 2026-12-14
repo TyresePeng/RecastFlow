@@ -208,7 +208,7 @@ export type TemplateIssue = { node: string; template: string }
  */
 export function checkTemplates(projectRoot: string, pipeline: Pipeline): TemplateIssue[] {
   const issues: TemplateIssue[] = []
-  for (const n of pipeline.nodes) {
+  for (const n of [...pipeline.nodes, ...(pipeline.groups ?? []).flatMap(group => group.nodes)]) {
     const resolve = n.type === 'agent' ? resolveAgentTemplate
       : n.type === 'skill' ? resolveSkillTemplate
       : undefined

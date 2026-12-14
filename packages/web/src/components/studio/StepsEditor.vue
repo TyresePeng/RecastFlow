@@ -5,7 +5,7 @@ import AppCombobox from '../ui/AppCombobox.vue'
 import AppSelect from '../ui/AppSelect.vue'
 import { stepAction, stepCopy, stepTitle, transitionCopy, transitionOptions } from './stepCopy'
 
-type StepType = keyof typeof stepCopy
+type StepType = keyof typeof stepAction
 type Condition = keyof typeof transitionCopy
 const props = defineProps<{ graph: GraphData; selected: string | null; disabled: boolean }>()
 const emit = defineEmits<{
@@ -45,7 +45,8 @@ function stepSummary(node: GraphNode): string {
   if (node.type === 'command') return node.command?.trim() || (node.id === 'run-tests' ? '待配置：项目的测试命令' : '待配置：要运行的命令')
   if (node.type === 'gate') return node.mode === 'auto' ? '直接放行' : '等待人工确认'
   if (node.type === 'agent') return node.template ? `角色：${node.template === 'reviewer' ? '审查员' : node.template}` : '未选择角色模板（可选）'
-  return node.template ? `技能：${node.template}` : '未选择技能（可选）'
+  if (node.type === 'skill') return node.template ? `技能：${node.template}` : '未选择技能（可选）'
+  return stepCopy[node.type][1]
 }
 function addSimple(type: StepType): void {
   const last = chain.value?.at(-1)

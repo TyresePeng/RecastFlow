@@ -10,6 +10,20 @@ const yaml = readFileSync(new URL('../../../pipelines/example.cf.yaml', import.m
 const loaded = loadPipeline(yaml)
 if (!loaded.ok) throw new Error('example pipeline must be valid')
 const examplePipeline = loaded.pipeline as Pipeline
+const groupedPipeline: Pipeline = {
+  apiVersion: 'caesarflow/v1', name: 'grouped', targets: ['claude-code', 'opencode'],
+  inputs: [{ name: 'items', type: 'list' }],
+  nodes: [{ id: 'each', type: 'foreach', over: 'items', body: 'body' }],
+  edges: [],
+  groups: [{
+    id: 'body',
+    nodes: [
+      { id: 'inner-first', type: 'agent', template: 'spec-writer' },
+      { id: 'inner-last', type: 'agent', template: 'implementer' },
+    ],
+    edges: [['inner-first', 'inner-last']],
+  }],
+}
 
 /** target → 项目内 marker 目录（detect 契约测试用）。 */
 const MARKER: Record<Target, string> = { 'claude-code': '.claude', opencode: '.opencode' }
@@ -47,6 +61,14 @@ for (const adapter of Object.values(ADAPTERS)) {
     })
     it('compile is deterministic (pure)', () => {
       expect(adapter.compile(examplePipeline, root)).toEqual(adapter.compile(examplePipeline, root))
+    })
+    it('compiles group agents with group-scoped flow edges', () => {
+      const files = adapter.compile(groupedPipeline, root)
+      const first = files.find(file => file.path.endsWith('/inner-first.md'))?.content ?? ''
+      const last = files.find(file => file.path.endsWith('/inner-last.md'))?.content ?? ''
+      expect(first).toContain('Downstream: inner-last')
+      expect(last).toContain('Upstream: inner-first')
+      expect(last).not.toContain('No upstream node')
     })
   })
 }

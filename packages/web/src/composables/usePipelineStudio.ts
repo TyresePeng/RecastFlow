@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { loadPipeline, type NodeType, type Target, type ValidationIssue } from '@recastflow/core'
+import { loadPipeline, type NodeType, type PipelineInput, type Target, type ValidationIssue } from '@recastflow/core'
 import {
   createPipeline,
   getPipeline,
@@ -521,6 +521,13 @@ export function usePipelineStudio(options: PipelineStudioOptions) {
     mutateGraph(draft => { draft.name = name })
   }
 
+  function setInputs(inputs: PipelineInput[]): void {
+    mutateGraph(draft => {
+      if (inputs.length === 0) delete draft.inputs
+      else draft.inputs = inputs.map(input => ({ ...input }))
+    })
+  }
+
   function toggleTarget(target: Target): void {
     if (!prepareGraphEdit() || graph.value === null) return
     targetsHint.value = null
@@ -795,6 +802,7 @@ export function usePipelineStudio(options: PipelineStudioOptions) {
     renameNode,
     updateEdge,
     updateName,
+    setInputs,
     toggleTarget,
     updateNodePosition,
     autoLayout,

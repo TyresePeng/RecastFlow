@@ -1,0 +1,63 @@
+# Runtime/control DSL example. Validate with:
+#   recastflow validate pipelines/runtime-control.cf.yaml
+# Inspect the plan summary with:
+#   recastflow run pipelines/runtime-control.cf.yaml --plan
+# The current release does not execute tasks; deploy compiles policies into host-CLI instructions.
+apiVersion: caesarflow/v1
+name: runtime-control
+description: Runtime fields, one-level groups, foreach, and loop
+targets: [claude-code, opencode]
+inputs:
+  - { name: services, type: list, required: true, description: Services to inspect }
+  - { name: branch, default: main, description: Source branch }
+env:
+  - { name: CI, description: CI environment marker }
+maxParallel: 4
+verify: [pnpm lint, pnpm test]
+nodes:
+  - id: prepare
+    type: agent
+    template: planner
+    instructions: Prepare ${input.branch} for service checks
+    outputs:
+      - { name: manifest, type: json, description: Prepared service manifest }
+    verify: [pnpm lint]
+    retry: { max: 2, on: transient, backoffMs: 1000 }
+    timeoutMs: 600000
+  - id: inspect-services
+    type: foreach
+    over: services
+    as: service               # Preserved in plan/IR; not yet emitted into deployed host instructions.
+    maxParallel: 2            # Declarative plan/IR metadata until the runtime scheduler is available.
+    body: inspect-one
+  - id: stabilize
+    type: loop
+    max: 3
+    until: { node: test-service, verify: pass }
+    body: stabilize-one
+edges:
+  - [prepare, inspect-services]
+  - [inspect-services, stabilize]
+groups:
+  - id: inspect-one
+    description: Inspect one service and approve successful results
+    nodes:
+      - { id: inspect-service, type: command, command: pnpm test, verify: [pnpm test] }
+      - { id: approve-service, type: gate, mode: human }
+      - { id: record-failure, type: skill, template: code-review }
+    edges:
+      - { from: inspect-service, to: approve-service, when: on-success, label: checks passed }
+      - { from: inspect-service, to: record-failure, when: on-failure, label: checks failed }
+  - id: stabilize-one
+    nodes:
+      - id: repair-service
+        type: agent
+        template: implementer
+        instructions: Repair the current service
+        continueOnError: true
+      - id: test-service
+        type: command
+        command: pnpm test
+        verify: [pnpm test]
+    edges:
+      - [repair-service, test-service]

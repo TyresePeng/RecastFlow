@@ -106,6 +106,32 @@ test('role picker shows all roles on open, searches by purpose, and saves a cust
   await expect(steps).toContainText('角色：custom-agent-template')
 })
 
+test('inputs edited from the header panel survive save and reload', async ({ page }) => {
+  await page.goto(`${process.env.CAESARFLOW_E2E_BASE}/pipelines`)
+  await page.getByRole('button', { name: '＋ 新建流水线' }).click()
+  await page.getByLabel('流水线名称').fill('runtime-inputs')
+  await page.getByRole('radio', { name: '入门示例' }).check()
+  await page.getByTestId('create-submit').click()
+  await expect(page).toHaveURL(/\/pipelines\/runtime-inputs$/)
+
+  await page.getByTestId('inputs-open').click()
+  await page.getByTestId('input-add').click()
+  const name = page.getByTestId('input-name')
+  await expect(name).toBeFocused()
+  await name.fill('branch')
+  await name.blur()
+  const defaultValue = page.getByTestId('input-default')
+  await defaultValue.fill('feature/demo')
+  await defaultValue.blur()
+  await page.getByTestId('save').click()
+  await expect(page.getByTestId('deploy-open')).toBeEnabled()
+
+  await page.reload()
+  await page.getByTestId('inputs-open').click()
+  await expect(page.getByTestId('input-name')).toHaveValue('branch')
+  await expect(page.getByTestId('input-default')).toHaveValue('feature/demo')
+})
+
 test('skill steps can select a skill from the library and preview its deployment', async ({ page }) => {
   const base = process.env.CAESARFLOW_E2E_BASE
   const created = await page.request.post(`${base}/api/skills`, {

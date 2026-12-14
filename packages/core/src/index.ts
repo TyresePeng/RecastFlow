@@ -6,6 +6,7 @@
  * - cli.ts     ：目标 CLI id 常量与类型（CLI_IDS / CliId）
  * - schema.ts  ：caesarflow/v1 DSL 的 zod schema（pipelineSchema 等）
  * - validate.ts：纯图校验器（validateGraph / findCycle）
+ * - placeholders.ts：输入占位符文本扫描（findInputPlaceholders / hasMalformedInputPlaceholder）
  * - loader.ts  ：YAML 文本 → LoadResult 的纯解析层（loadPipeline）
  * - session.ts ：运行时进度模型（事件 schema / reducer / JSONL 解析）
  * - capture.ts ：观察固化（观察事件流 → pipeline 草稿 yaml）
@@ -15,6 +16,8 @@
 export * from './cli.js'
 export * from './schema.js'
 export * from './validate.js'
+export * from './placeholders.js'
+export * from './ir.js'
 export * from './loader.js'
 export * from './session.js'
 export * from './token-usage.js'

@@ -1,12 +1,18 @@
-# RecastFlow DSL 示例（apiVersion: caesarflow/v1，结构定义见设计文档 §3）
+# RecastFlow DSL 示例（apiVersion: caesarflow/v1，结构定义见 docs/reference.md）
 # 本文件是 DSL 的"活文档"：一条 spec-kit 式的特性开发流水线，
-# 演示 agent 节点串联 + 人工 gate 卡点的典型用法。
+# 演示 agent 节点串联 + 人工 gate 卡点，以及流程输入、任务说明和验收命令的典型用法。
 # 随时可用 `node packages/cli/dist/index.js validate pipelines/example.cf.yaml`
 # （或全局安装/软链后的 `recastflow validate pipelines/example.cf.yaml`）验证其合法性。
+# 用 `recastflow run pipelines/example.cf.yaml --plan` 可查看规范化任务顺序和 IR hash；
+# 当前命令只输出计划，不执行任务。
 apiVersion: caesarflow/v1
 name: feature-dev            # pipeline 名，全局唯一；编译时生成 /pipeline-feature-dev 入口命令
 description: 标准特性开发流程（spec-kit 式阶段门禁）
 targets: [claude-code, opencode]   # 编译目标子集：同时为两家 CLI 生成原生配置（.claude/ 与 .opencode/）
+inputs:                      # 流程输入：在 instructions、command、verify 里用 ${input.<name>} 引用
+  - { name: branch, description: 本次特性所在的分支, default: main }
+verify:                      # 全部步骤完成后的整体验收命令，每条都必须以退出码 0 结束
+  - pnpm lint
 nodes:
   # specify：spec-writer agent——从用户需求产出规格说明（spec）。
   # tools 白名单仅授予只读工具（Read/Glob/Grep），写 spec 阶段不允许改代码。
@@ -14,6 +20,7 @@ nodes:
     type: agent
     template: spec-writer
     tools: [Read, Glob, Grep]
+    instructions: "基于 ${input.branch} 分支编写规格说明"
   # plan：planner agent——消费 specify 的产物，产出实施计划。
   - id: plan
     type: agent
@@ -27,6 +34,8 @@ nodes:
   - id: implement
     type: agent
     template: implementer
+    instructions: "按已批准的计划在 ${input.branch} 分支上实现"
+    verify: ["pnpm test"]
 edges:                       # [from, to] 二元组，声明执行顺序：specify → plan → 人工门禁 → implement
   - [specify, plan]
   - [plan, human-review]

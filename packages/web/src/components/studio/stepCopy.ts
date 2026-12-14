@@ -3,6 +3,8 @@ export const stepCopy = {
   skill: ['复用技能', '让 CLI 使用一套已有方法，例如按测试驱动开发技能完成任务。'],
   command: ['执行命令', '在流程指令里告诉 CLI 要运行什么，例如 pnpm test。'],
   gate: ['确认点', '在流程指令中要求等待人工确认，或直接放行。'],
+  foreach: ['逐项执行', '对列表中的每一项执行一个步骤组。'],
+  loop: ['循环执行', '重复执行一个步骤组，直到验收通过或达到上限。'],
 } as const
 
 export const stepAction = {

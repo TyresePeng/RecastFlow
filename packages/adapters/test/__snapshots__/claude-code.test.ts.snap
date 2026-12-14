@@ -14,6 +14,9 @@ tools:
 
 Write a concise spec (problem, goals, non-goals, acceptance criteria) to the artifact path assigned by the pipeline.
 
+## Task
+基于 \${input.branch} 分支编写规格说明
+
 ## Flow
 - Upstream: No upstream node. Gather requirements from the user request.
 - Your artifact: write your result to docs/recastflow/feature-dev/specify.md.
@@ -44,9 +47,13 @@ description: 'Implements a task per the plan'
 
 Implement exactly the assigned task from the plan. Keep changes minimal and consistent with existing style.
 
+## Task
+按已批准的计划在 \${input.branch} 分支上实现
+
 ## Flow
 - Upstream: human-review. Read their artifacts under docs/recastflow/feature-dev/ before starting.
 - Your artifact: write your result to docs/recastflow/feature-dev/implement.md.
+- Acceptance checks: after this step, run "pnpm test"; every command must exit 0.
 - Downstream: none. This is the final step.
 ",
     "path": ".claude/agents/implement.md",
@@ -58,11 +65,19 @@ Implement exactly the assigned task from the plan. Keep changes minimal and cons
 Execute the following steps strictly in order. All artifacts go under
 docs/recastflow/feature-dev/<node-id>.md. Read upstream artifacts before each step.
 
+Inputs:
+- branch (default "main"): 本次特性所在的分支
+Ask the user for required inputs before starting. When a step references \`\${input.<name>}\`, pass the collected value along.
+
 1. specify: agent (spec-writer) — delegate via the subagent named "specify"
 2. plan: agent (planner) — delegate via the subagent named "plan"
 3. human-review: GATE (wait for human approval before continuing)
    Use an AskUserQuestion-style prompt; do NOT proceed without explicit approval.
 4. implement: agent (implementer) — delegate via the subagent named "implement"
+   Verify: run "pnpm test" after this step; every command must exit 0.
+
+Pipeline verification: run every command after the last step; all of them must exit 0.
+- pnpm lint
 
 At every human gate, stop and wait for the user. Do not skip gates.",
     "path": ".claude/commands/pipeline-feature-dev.md",
@@ -285,6 +300,238 @@ docs/recastflow/mixed-demo/<node-id>.md. Read upstream artifacts before each ste
 3. flow: skill (git-workflow) — follow the skill "git-workflow"
 4. auto: GATE (auto — proceed automatically after summarizing)",
     "path": ".claude/commands/pipeline-mixed-demo.md",
+  },
+  {
+    "content": "#!/usr/bin/env node
+// recastflow hook emitter (v2: full-tool telemetry + node events).
+// - Node events: SubagentStart/SubagentStop (preferred) + PreToolUse on Task|Agent
+//   as fallback for older CLIs without Subagent* events.
+// - Tool events (Plan 6 observatory): PreToolUse/PostToolUse on ALL tools emit
+//   tool_start/tool_done with the call ID and bounded file, shell or search metadata.
+// - Spawn tools (Task/Agent) never emit tool events: their lifecycle is owned by
+//   node_start/node_done (and both fire on the same PreToolUse) — a tool event
+//   would double-record on the timeline.
+// - PostToolUseFailure records an explicit failure without the error text.
+// Real-machine verification is still pending.
+// Hooks must never break the host CLI: any error is swallowed, exit code stays 0.
+import { appendFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+// Shell metadata is limited to a command preview and a short description.
+const COMMAND_LIMIT = 200
+const DESCRIPTION_LIMIT = 160
+// File-class tools carry the target path under one of these keys (varies across CLI versions).
+const FILE_PATH_KEYS = ['file_path', 'notebook_path']
+
+// Extract a file path or a bounded shell command and its tool-supplied description.
+const metadataOf = (toolName, toolInput) => {
+  if (!toolInput || typeof toolInput !== 'object') return {}
+  if (toolName === 'Grep' || toolName === 'Glob') {
+    const { pattern, path } = toolInput
+    return {
+      ...(typeof pattern === 'string' && pattern.length > 0 ? { pattern: pattern.slice(0, COMMAND_LIMIT) } : {}),
+      ...(typeof path === 'string' && path.length > 0 ? { scope: path.slice(0, 4096) } : {}),
+    }
+  }
+  for (const key of FILE_PATH_KEYS) {
+    const value = toolInput[key]
+    if (typeof value === 'string' && value.length > 0) return { path: value }
+  }
+  if (toolName === 'Bash') {
+    const { command, description: rawDescription } = toolInput
+    const description = typeof rawDescription === 'string'
+      ? rawDescription.trim().slice(0, DESCRIPTION_LIMIT).trimEnd()
+      : ''
+    return {
+      ...(typeof command === 'string' && command.length > 0 ? { command: command.slice(0, COMMAND_LIMIT) } : {}),
+      ...(description ? { description } : {}),
+    }
+  }
+  return {}
+}
+
+// Node names must be strings: any other shape (number/object from a hostile or
+// drifted payload) would violate the node event contract (node: string) — skip
+// silently, mirroring the opencode plugin's resolveNode.
+const asNode = (v) => (typeof v === 'string' && v.length > 0 ? v : null)
+
+const writeEvent = async (sessionId, event) => {
+  // NOTE: assumes claude is launched at the project root; a subdirectory launch
+  // writes to <subdir>/.caesarflow/sessions. Plan 3's \`recastflow hook\` will
+  // resolve the root by walking up for .caesarflow/ instead.
+  const dir = join(process.cwd(), '.caesarflow', 'sessions')
+  await mkdir(dir, { recursive: true })
+  // session_id is host-generated (UUID in practice); sanitize is defense-in-depth
+  // and kept identical to the opencode side (writeRecord) so both adapters emit
+  // the same filename alphabet for one session.
+  const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, '_')
+  await appendFile(join(dir, safe + '.jsonl'), JSON.stringify(event) + '\\n')
+}
+
+let raw = ''
+process.stdin.on('data', (d) => { raw += d })
+process.stdin.on('end', async () => {
+  try {
+    const input = JSON.parse(raw)
+    const sessionId = input.session_id
+    if (!sessionId) process.exit(0)
+    const eventName = input.hook_event_name
+    const tool = input.tool_name
+    const callId = input.tool_use_id
+    const call = typeof callId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(callId) ? { callId } : {}
+    let kind = null
+    let node = null
+    let toolEvent = null
+    if (eventName === 'SubagentStart') {
+      kind = 'node_start'
+      node = asNode(input.agent_type)
+    } else if (eventName === 'SubagentStop') {
+      kind = 'node_done'
+      node = asNode(input.agent_type)
+    } else if (eventName === 'PreToolUse' && (tool === 'Task' || tool === 'Agent')) {
+      // NOTE: modern CLIs also fire SubagentStart for the same spawn — duplicate node_start events are expected; core's applyEvent reducer is last-event-wins.
+      // NOTE: on legacy CLIs without SubagentStop, node_done is never recorded (sessions appear in-progress); Plan 3 supersedes.
+      // NOTE: spawn tools stop here — no tool_start for Task/Agent (see header).
+      kind = 'node_start'
+      node = asNode(input.tool_input ? input.tool_input.subagent_type : null)
+    } else if (eventName === 'PreToolUse' && typeof tool === 'string' && tool.length > 0) {
+      toolEvent = { ts: Date.now(), event: 'tool_start', tool, ...call, ...metadataOf(tool, input.tool_input) }
+    } else if ((eventName === 'PostToolUse' || eventName === 'PostToolUseFailure') && tool !== 'Task' && tool !== 'Agent' && typeof tool === 'string' && tool.length > 0) {
+      toolEvent = { ts: Date.now(), event: 'tool_done', tool, ...call,
+        ...(eventName === 'PostToolUseFailure' ? { status: 'failed' } : {}),
+      }
+    }
+    if (toolEvent) {
+      await writeEvent(sessionId, toolEvent)
+      process.exit(0)
+    }
+    if (!kind || !node) process.exit(0)
+    await writeEvent(sessionId, { ts: Date.now(), event: kind, node: node })
+  } catch {
+    process.exit(0) // hooks must never break the CLI
+  }
+})
+",
+    "path": ".claude/hooks/caesarflow-report.mjs",
+  },
+  {
+    "content": "{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/caesarflow-report.mjs"
+          }
+        ]
+      }
+    ]
+  }
+}
+",
+    "path": ".claude/settings.json",
+  },
+]
+`;
+
+exports[`claudeCodeAdapter.compile (runtime fields) > GOLDEN: runtime compile output is pinned 1`] = `
+[
+  {
+    "content": "---
+name: 'audit'
+description: 'Implements a task per the plan'
+---
+
+Implement exactly the assigned task from the plan. Keep changes minimal and consistent with existing style.
+
+## Task
+审查 \${input.branch} 上的变更
+
+## Flow
+- Upstream: checkout. Read their artifacts under docs/recastflow/runtime-demo/ before starting.
+- Your artifact: write your result to docs/recastflow/runtime-demo/audit.md.
+- Outputs: report (json). State them explicitly so the next step can pick them up.
+- Acceptance checks: after this step, run "pnpm test"; every command must exit 0.
+- Downstream: approve. After finishing, hand off there.
+",
+    "path": ".claude/agents/audit.md",
+  },
+  {
+    "content": "# pipeline runtime-demo
+演示输入、验收与重试的编译产物
+
+Execute the following steps strictly in order. All artifacts go under
+docs/recastflow/runtime-demo/<node-id>.md. Read upstream artifacts before each step.
+
+Inputs:
+- branch (default "feature/demo"): 要发布的分支
+- services (required, list)
+Ask the user for required inputs before starting. When a step references \`\${input.<name>}\`, pass the collected value along.
+
+Environment variables:
+- GH_HOST (required)
+Their values come from the real environment. Never ask the user for them.
+
+1. checkout: run command: git checkout \${input.branch}
+   Retry: up to 3 extra attempts on transient failures, waiting 5000 ms between attempts.
+2. audit: agent (implementer) — delegate via the subagent named "audit"
+   Verify: run "pnpm test" after this step; every command must exit 0.
+   Outputs: report (json)
+   Retry: up to 2 extra attempts after any failure, without waiting between attempts.
+   Timeout: 900000 ms.
+3. approve: GATE (wait for human approval before continuing)
+   Use an AskUserQuestion-style prompt; do NOT proceed without explicit approval.
+4. build: run command: pnpm build
+   Verify: run "pnpm test" after this step; every command must exit 0.
+   Timeout: 600000 ms.
+   On failure: continue with the next step.
+
+Pipeline verification: run every command after the last step; all of them must exit 0.
+- echo pipeline-ok
+
+At every human gate, stop and wait for the user. Do not skip gates.",
+    "path": ".claude/commands/pipeline-runtime-demo.md",
   },
   {
     "content": "#!/usr/bin/env node

@@ -8,6 +8,7 @@ import DeployDrawer from '../DeployDrawer.vue'
 import ConflictDialog from './ConflictDialog.vue'
 import EdgeInspector from './EdgeInspector.vue'
 import GraphEditor from './GraphEditor.vue'
+import InputsEditor from './InputsEditor.vue'
 import NodeInspector from './NodeInspector.vue'
 import StepsEditor from './StepsEditor.vue'
 import TemplatePalette from './TemplatePalette.vue'
@@ -50,6 +51,7 @@ const captureWarningsList = computed(() => props.captureWarnings ?? [])
 const graphEditor = ref<InstanceType<typeof GraphEditor> | null>(null)
 const yamlEditor = ref<InstanceType<typeof YamlEditor> | null>(null)
 const deployOpen = ref(false)
+const inputsOpen = ref(false)
 const paletteOpen = ref(true)
 const canDeploy = computed(() => !isNewDraft.value && !dirty.value && !saving.value && !yamlPending.value && graph.value !== null)
 watch(canDeploy, allowed => { if (!allowed) deployOpen.value = false })
@@ -192,6 +194,8 @@ defineExpose({
           >{{ target }}</button>
           <span v-if="targetsHint !== null" data-testid="targets-hint" class="targets-hint">{{ targetsHint }}</span>
         </div>
+        <button type="button" data-testid="inputs-open" :aria-expanded="inputsOpen" :disabled="graph === null"
+          @click="inputsOpen = !inputsOpen">流程输入</button>
         <div class="mode-switch" role="group" aria-label="编辑器模式">
           <button type="button" data-testid="mode-steps" :aria-pressed="mode === 'steps'" :disabled="graph === null" @click="setMode('steps')">步骤</button>
           <button type="button" data-testid="mode-graph" :aria-pressed="mode === 'graph'" @click="setMode('graph')">画布</button>
@@ -204,6 +208,8 @@ defineExpose({
           <button type="button" data-testid="redo" :disabled="!canRedo" title="重做（Shift Ctrl/⌘ Z）" @click="studio.redo()">重做</button>
         </div>
       </div>
+      <InputsEditor v-if="inputsOpen && graph !== null" :graph="graph"
+        :disabled="yamlPending || localError !== null" @change="studio.setInputs" />
     </header>
 
     <p v-if="loadFatal !== null" data-testid="load-fatal" class="error-banner">{{ loadFatal }}</p>
@@ -224,6 +230,7 @@ defineExpose({
       <button type="button" data-testid="discard-draft" @click="studio.discardDraft()">丢弃草稿</button>
     </div>
     <p v-if="saveError !== null" data-testid="save-error" class="error-banner">{{ saveError }}</p>
+    <p v-if="graph?.groups?.length" data-testid="groups-yaml-notice" class="warning-banner">画布只显示顶层控制节点；group 内部节点请在 YAML 模式中查看和编辑。</p>
 
     <ValidationPanel
       :local-error="localError"
@@ -244,7 +251,7 @@ defineExpose({
           @add="(type, after) => studio.addNode(type, undefined, undefined, after)"
           @connect="(source, target, when) => studio.connectEdge({ source, target, when })">
           <NodeInspector v-if="selectedNode !== null" :key="selectedNode.id" guided
-            :node="selectedNode" :all-node-ids="allNodeIds" :issues="selectedIssues" :templates="templates"
+            :node="selectedNode" :all-node-ids="allNodeIds" :issues="selectedIssues" :templates="templates" :groups="graph.groups"
             @update="studio.updateNode" @rename="studio.renameNode" @delete="studio.deleteNode" @duplicate="studio.duplicateNode" />
         </StepsEditor>
         <GraphEditor
@@ -277,6 +284,7 @@ defineExpose({
         :all-node-ids="allNodeIds"
         :issues="selectedIssues"
         :templates="templates"
+        :groups="graph?.groups"
         @update="studio.updateNode"
         @rename="studio.renameNode"
         @delete="studio.deleteNode"

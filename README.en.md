@@ -66,13 +66,15 @@ Choose a built-in template, import a YAML file, or copy an existing workflow for
 
 ### 6. Workflow Studio — turn a good run into a repeatable process
 
-Edit in Steps, Canvas, YAML, or Split view. This example inspects a checkout change, adds a regression test, verifies it, and asks for human review on success. Human review gates instruct the host CLI to ask for confirmation.
+Edit in Steps, Canvas, YAML, or Split view. This example inspects a checkout change, adds a regression test, verifies it, and asks for human review on success. Pipelines can also use `foreach` and `loop` control nodes that reference a one-level group. The canvas can edit existing top-level controls loaded from YAML; creating controls and creating or editing group bodies still requires YAML. Inputs and ordinary-node verification, retry, timeout, and related settings are editable in the inspector, while environment declarations, pipeline-level verification, and top-level concurrency remain YAML-only. Human review gates instruct the host CLI to ask for confirmation. See the [pipeline DSL reference](docs/reference.md#pipeline-dslcaesarflowv1).
 
 ![Workflow Studio with an editable graph, a human review step, and the workflow YAML](docs/images/workflow-studio.png)
 
 ### 7. Deployment preview — see what the CLI will get
 
 Choose the target CLI and inspect the file diff before confirming the write. Restart that CLI and use the generated `/pipeline-…` command to run the workflow.
+
+Before deploying, inspect the normalized execution plan with `recastflow run pipelines/example.cf.yaml --plan`; add `--json` for machine-readable output. The `run` command is plan-only in this release and does not execute tasks. See the [run-plan reference](docs/reference.md#查看运行计划).
 
 ![Deployment preview showing the OpenCode target and the native files that would be created](docs/images/deploy-preview.png)
 

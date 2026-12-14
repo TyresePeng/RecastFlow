@@ -19,7 +19,7 @@ import { existsSync } from 'node:fs'
 import type { CliAdapter, CompiledFile, DetectResult } from '@recastflow/core'
 import type { Pipeline, PipelineNode } from '@recastflow/core'
 import { BUILTIN_AGENT_TEMPLATES, resolveSkillContent } from './templates.js'
-import { assertSafeSegment, delegateBody, detectDetails, entryCommand, flowSection, renderFrontmatter, which } from './shared.js'
+import { assertSafeSegment, delegateBody, detectDetails, entryCommand, flowSection, pipelineScopes, renderFrontmatter, taskSection, which } from './shared.js'
 
 /** 非内置模板 agent 的 spawn 工具提示：claude-code 现文档为 Agent，旧版为 Task（spike）。 */
 const SPAWN_TOOL_HINT = 'Ensure the "Agent" (formerly "Task") tool is available to this wrapper.'
@@ -30,15 +30,16 @@ const SPAWN_TOOL_HINT = 'Ensure the "Agent" (formerly "Task") tool is available 
  * 模板解析：内置表命中 → 正文用模板 prompt；未命中 → 视为对用户项目已有
  * agent 的引用，正文走 {@link delegateBody}（spawn 工具提示注入本侧文案）；
  * template 缺省（schema 允许 agent 无 template）→ 回退用节点 id，绝不渲染出
- * "undefined" 字样。
+ * "undefined" 字样。节点声明了 instructions 时，{@link taskSection} 的
+ * `## Task` 段插在模板正文（或 spawn 工具提示）与 `## Flow` 之间。
  * frontmatter：name 一律取节点 id（与入口 command 的 delegate 名一致），
  * description 回退链为 模板 description → template 名 → 节点 id。
  */
 function agentFile(p: Pipeline, n: PipelineNode & { type: 'agent' }): CompiledFile {
   const builtin = n.template ? BUILTIN_AGENT_TEMPLATES[n.template] : undefined
   const body = builtin
-    ? `${builtin.prompt}\n\n## Flow\n${flowSection(p, n)}`
-    : delegateBody(n.template, n.id, flowSection(p, n), SPAWN_TOOL_HINT)
+    ? `${builtin.prompt}\n\n${taskSection(n)}## Flow\n${flowSection(p, n)}`
+    : delegateBody(n.template, n.id, flowSection(p, n), SPAWN_TOOL_HINT, taskSection(n))
   const fm = renderFrontmatter({
     name: n.id,
     description: builtin?.description ?? n.template ?? n.id,
@@ -66,7 +67,7 @@ function skillFile(p: Pipeline, n: PipelineNode & { type: 'skill' }, projectRoot
   const resolved = n.template ? resolveSkillContent(n.template, projectRoot) : undefined
   const fm = renderFrontmatter({ name: n.id, description: resolved?.description ?? n.template ?? n.id })
   const body = resolved?.body ?? `Reference the project skill "${n.template ?? n.id}".`
-  return { path: `.claude/skills/${dirName}/SKILL.md`, content: `${fm}\n${body}\n\n## Flow\n${flowSection(p, n)}\n` }
+  return { path: `.claude/skills/${dirName}/SKILL.md`, content: `${fm}\n${body}\n\n${taskSection(n)}## Flow\n${flowSection(p, n)}\n` }
 }
 
 /**
@@ -331,7 +332,7 @@ export const claudeCodeAdapter: CliAdapter = {
   target: 'claude-code',
   capabilities: {
     displayName: 'Claude Code',
-    nodeTypes: ['agent', 'skill', 'gate', 'command'],
+    nodeTypes: ['agent', 'skill', 'gate', 'command', 'foreach', 'loop'],
     edgeConditions: ['always', 'on-success', 'on-failure'],
     observe: true,
   },
@@ -342,9 +343,11 @@ export const claudeCodeAdapter: CliAdapter = {
   },
   compile(pipeline: Pipeline, projectRoot: string): CompiledFile[] {
     const files: CompiledFile[] = []
-    for (const n of pipeline.nodes) {
-      if (isAgent(n)) files.push(agentFile(pipeline, n))
-      if (isSkill(n)) files.push(skillFile(pipeline, n, projectRoot))
+    for (const scope of pipelineScopes(pipeline)) {
+      for (const n of scope.nodes) {
+        if (isAgent(n)) files.push(agentFile(scope, n))
+        if (isSkill(n)) files.push(skillFile(scope, n, projectRoot))
+      }
     }
     files.push({ path: `.claude/commands/pipeline-${pipeline.name}.md`, content: entryCommand(pipeline) })
     files.push(...observerArtifacts())

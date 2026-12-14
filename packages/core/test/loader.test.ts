@@ -55,6 +55,17 @@ describe('loadPipeline', () => {
     if (!r.ok) expect(r.error).toContain('cycle')
   })
 
+  // 占位符错误同样在图校验阶段暴露：以 `- [CODE] 消息` 的形式交给调用方
+  it('surfaces placeholder errors with the code prefix', () => {
+    const withPlaceholder = yamlText.replace(
+      '    template: spec-writer',
+      '    template: spec-writer\n    instructions: "review ${input.missing}"',
+    )
+    const r = loadPipeline(withPlaceholder)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('- [UNKNOWN_INPUT]')
+  })
+
   // warning 不阻断：ok:true 且 warnings 非空——ORPHAN_NODE 目前是
   // 唯一的 warning 级 code，loader 必须把它与 error 分流
   it('returns ok with warnings populated for orphan-only graphs', () => {
