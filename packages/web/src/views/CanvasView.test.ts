@@ -51,6 +51,52 @@ const EXAMPLE_YAML = [
   '  - [specify, review]',
 ].join('\n')
 
+const RUNTIME_YAML = [
+  'apiVersion: caesarflow/v1',
+  'name: example',
+  'targets: [claude-code, opencode]',
+  'nodes:',
+  '  - id: specify',
+  '    type: agent',
+  '    template: spec-writer',
+  '    instructions: Review the change',
+  '    verify: [pnpm test]',
+  '    outputs:',
+  '      - name: report',
+  '        type: json',
+  '    retry: { max: 3, on: transient, backoffMs: 5000 }',
+  '    timeoutMs: 900000',
+  '    continueOnError: true',
+  '    provider: anthropic',
+  '  - id: review',
+  '    type: gate',
+  '    mode: human',
+  'edges:',
+  '  - [specify, review]',
+].join('\n')
+
+const CONTROL_YAML = [
+  'apiVersion: caesarflow/v1',
+  'name: example',
+  'targets: [claude-code, opencode]',
+  'inputs:',
+  '  - { name: services, type: list }',
+  '  - { name: batches, type: list }',
+  'nodes:',
+  '  - { id: each, type: foreach, over: services, as: service, maxParallel: 2, body: deploy-one }',
+  '  - { id: again, type: loop, max: 3, until: { node: verify-inner, verify: pass }, body: upgrade-one }',
+  'edges: [[each, again]]',
+  'groups:',
+  '  - id: deploy-one',
+  '    nodes: [{ id: deploy-inner, type: agent, template: implementer }]',
+  '    edges: []',
+  '  - id: upgrade-one',
+  '    nodes:',
+  '      - { id: verify-inner, type: command, command: pnpm test, verify: [pnpm test] }',
+  '      - { id: finish-inner, type: agent }',
+  '    edges: [[verify-inner, finish-inner]]',
+].join('\n')
+
 const templates: Templates = {
   pipelines: [],
   agents: [
@@ -68,6 +114,10 @@ function draftOf(n = 0): Record<string, unknown> {
   const call = vi.mocked(validatePipeline).mock.calls[n]
   if (call === undefined) throw new Error('validatePipeline was not called')
   return parse(call[1] as string) as Record<string, unknown>
+}
+
+function latestDraft(): Record<string, unknown> {
+  return draftOf(vi.mocked(validatePipeline).mock.calls.length - 1)
 }
 
 /** 挂载画布并等待加载链（getPipeline）完成；validatePipeline 默认放行（beforeEach 预置）。
@@ -242,6 +292,149 @@ describe('CanvasView', () => {
     expect(node).toEqual({ id: 'specify', type: 'command', command: '' })
     // 类型徽章即时反映
     expect(wrapper.findAll('[data-testid="cf-node"]')[0]?.attributes('data-node-type')).toBe('command')
+  })
+
+  it('edits instructions, verify and timeout from the property form', async () => {
+    const { wrapper } = await mountCanvas()
+    await wrapper.findAll('[data-testid="cf-node"]')[0]?.trigger('click')
+    await commitValue(wrapper, 'prop-instructions', '先阅读上游产物')
+    await commitValue(wrapper, 'prop-verify', 'pnpm lint\r\npnpm test')
+    await commitValue(wrapper, 'prop-timeout', '5000')
+    await settleValidate()
+
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]).toEqual({
+      id: 'specify',
+      type: 'agent',
+      template: 'spec-writer',
+      instructions: '先阅读上游产物',
+      verify: ['pnpm lint', 'pnpm test'],
+      timeoutMs: 5000,
+    })
+
+    await commitValue(wrapper, 'prop-verify', '')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]).not.toHaveProperty('verify')
+  })
+
+  it('rejects invalid runtime numbers instead of emitting them', async () => {
+    const { wrapper } = await mountCanvas()
+    await wrapper.findAll('[data-testid="cf-node"]')[0]?.trigger('click')
+    await commitValue(wrapper, 'prop-timeout', '0')
+    expect(wrapper.get('[data-testid="prop-runtime-error"]').text()).toBe('超时时间必须是正整数（毫秒）')
+
+    await wrapper.get('[data-testid="prop-retry"]').setValue(true)
+    await settleValidate()
+    await commitValue(wrapper, 'prop-retry-max', '11')
+    expect(wrapper.get('[data-testid="prop-runtime-error"]').text()).toBe('重试次数必须是 1 到 10 的整数')
+    await settleValidate()
+    const node = (latestDraft().nodes as Array<Record<string, unknown>>)[0]!
+    expect(node).not.toHaveProperty('timeoutMs')
+    expect(node.retry).toEqual({ max: 3 })
+  })
+
+  it('switching a node to gate drops its runtime fields', async () => {
+    const { wrapper } = await mountCanvas(RUNTIME_YAML)
+    await wrapper.findAll('[data-testid="cf-node"]')[0]?.trigger('click')
+    await chooseOption(wrapper.get('[data-testid="prop-type"]'), '确认点 · gate')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]).toEqual({
+      id: 'specify',
+      type: 'gate',
+      mode: 'human',
+    })
+  })
+
+  it('edits foreach fields while preserving groups', async () => {
+    const { wrapper } = await mountCanvas(CONTROL_YAML)
+    await wrapper.findAll('[data-testid="cf-node"]')[0]?.trigger('click')
+    await commitValue(wrapper, 'prop-over', 'batches')
+    await commitValue(wrapper, 'prop-as', 'entry')
+    await commitValue(wrapper, 'prop-max-parallel', '4')
+    await chooseOption(wrapper.get('[data-testid="prop-body"]'), 'upgrade-one')
+    await settleValidate()
+
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]).toEqual({
+      id: 'each', type: 'foreach', over: 'batches', as: 'entry', maxParallel: 4, body: 'upgrade-one',
+    })
+    expect(latestDraft().groups).toEqual(parse(CONTROL_YAML).groups)
+  })
+
+  it('edits loop max, body and until fields', async () => {
+    const { wrapper } = await mountCanvas(CONTROL_YAML)
+    await wrapper.findAll('[data-testid="cf-node"]')[1]?.trigger('click')
+    await commitValue(wrapper, 'prop-loop-max', '8')
+    await wrapper.get('[data-testid="prop-until-enabled"]').setValue(false)
+    await chooseOption(wrapper.get('[data-testid="prop-body"]'), 'deploy-one')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[1]).toEqual({
+      id: 'again', type: 'loop', max: 8, body: 'deploy-one',
+    })
+
+    await chooseOption(wrapper.get('[data-testid="prop-body"]'), 'upgrade-one')
+    await wrapper.get('[data-testid="prop-until-enabled"]').setValue(true)
+    await chooseOption(wrapper.get('[data-testid="prop-until-node"]'), 'verify-inner')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[1]?.until).toEqual({ node: 'verify-inner', verify: 'pass' })
+  })
+
+  it('shows top-level control nodes and a YAML-only group notice', async () => {
+    const { wrapper } = await mountCanvas(CONTROL_YAML)
+    expect(wrapper.findAll('[data-testid="cf-node"]')).toHaveLength(2)
+    expect(wrapper.get('[data-testid="groups-yaml-notice"]').text()).toContain('group 内部节点')
+  })
+
+  it('duplicating a node copies its nested runtime fields', async () => {
+    const { wrapper } = await mountCanvas(RUNTIME_YAML)
+    await wrapper.findAll('[data-testid="cf-node"]')[0]?.trigger('click')
+    await wrapper.get('[data-testid="duplicate-node"]').trigger('click')
+    await settleValidate()
+    const nodes = latestDraft().nodes as Array<Record<string, unknown>>
+    expect(nodes).toHaveLength(3)
+    expect(nodes[0]?.retry).toEqual({ max: 3, on: 'transient', backoffMs: 5000 })
+    expect(nodes[0]?.outputs).toEqual([{ name: 'report', type: 'json' }])
+    expect(nodes[2]?.retry).toEqual({ max: 3, on: 'transient', backoffMs: 5000 })
+    expect(nodes[2]?.outputs).toEqual([{ name: 'report', type: 'json' }])
+  })
+
+  it('adds, retypes and removes outputs', async () => {
+    const { wrapper } = await mountCanvas()
+    await wrapper.findAll('[data-testid="cf-node"]')[0]?.trigger('click')
+    await wrapper.get('[data-testid="prop-output-add"]').trigger('click')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]?.outputs).toEqual([{ name: 'output' }])
+
+    await commitValue(wrapper, 'prop-output-name', 'report')
+    await chooseOption(wrapper.get('[data-testid="prop-output-type"]'), 'JSON · json')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]?.outputs).toEqual([{ name: 'report', type: 'json' }])
+
+    await wrapper.get('[data-testid="prop-output-add"]').trigger('click')
+    const names = wrapper.findAll('[data-testid="prop-output-name"]')
+    await names[1]!.setValue('report')
+    await names[1]!.trigger('change')
+    expect(wrapper.get('[data-testid="prop-runtime-error"]').text()).toContain('产出名称')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]?.outputs).toEqual([
+      { name: 'report', type: 'json' },
+      { name: 'output' },
+    ])
+
+    await wrapper.findAll('[data-testid="prop-output-remove"]')[1]!.trigger('click')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]?.outputs).toEqual([{ name: 'report', type: 'json' }])
+  })
+
+  it('a placeholder for an undeclared input shows the error and undo recovers', async () => {
+    const { wrapper } = await mountCanvas()
+    await wrapper.findAll('[data-testid="cf-node"]')[0]?.trigger('click')
+    await commitValue(wrapper, 'prop-instructions', '查看 ${input.oops}')
+    expect(wrapper.get('[data-testid="yaml-error"]').text()).toContain('UNKNOWN_INPUT')
+    await wrapper.get('[data-testid="undo"]').trigger('click')
+    expect(wrapper.find('[data-testid="yaml-error"]').exists()).toBe(false)
+
+    await commitValue(wrapper, 'prop-instructions', '先阅读上游产物')
+    await settleValidate()
+    expect((latestDraft().nodes as Array<Record<string, unknown>>)[0]?.instructions).toBe('先阅读上游产物')
   })
 
   it('client-side issues mark the node invalid (red) and block save even when the server passes', async () => {

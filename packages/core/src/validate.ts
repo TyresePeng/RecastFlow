@@ -1,10 +1,11 @@
 /**
  * @file 纯图校验器：对已通过 schema 校验的 Pipeline 做"图语义"检查，
  * 对应设计文档 §3「校验规则（core）」。schema 管形状，这里管图的合法性：
- * id 唯一、边引用存在、无环、无孤儿。输入是已校验的 Pipeline 对象，
- * 不触碰文件系统。
+ * id 唯一、边引用存在、无环、无孤儿，以及输入占位符的用法
+ * （运行时设计文档 §4）。输入是已校验的 Pipeline 对象，不触碰文件系统。
  */
-import { normalizeEdge, type Pipeline, type PipelineEdge } from './schema.js'
+import { CONTROL_NODE_TYPES, normalizeEdge, type Pipeline, type PipelineEdge, type PipelineInput } from './schema.js'
+import { findInputPlaceholders, hasMalformedInputPlaceholder } from './placeholders.js'
 
 /**
  * 单条校验结果。
@@ -24,6 +25,14 @@ import { normalizeEdge, type Pipeline, type PipelineEdge } from './schema.js'
  *     执行顺序无法定义，编译出的指令文本会自相矛盾。
  *   - ORPHAN_NODE：节点既无入边也无出边（warning）。可能是编排遗漏，也可能
  *     是用户刻意保留的草稿节点，故只告警不阻断。
+ *   - UNKNOWN_INPUT：占位符引用了没有声明的输入（error）。运行时无从
+ *     取值，必须在加载时拦下。
+ *   - LIST_INPUT_PLACEHOLDER：占位符引用了 `type: list` 的输入（error）。
+ *     列表不能拼成一段文本，只经 RF_INPUTS_FILE 传入。
+ *   - MALFORMED_PLACEHOLDER：`${input.` 之后没有正确闭合，或名字不符合
+ *     ID_PATTERN（error）。它不是合法的占位符语法，运行时无法按名字取值。
+ *   - PLACEHOLDER_NOT_ALLOWED：`${input.` 出现在 command、verify 和
+ *     instructions 之外的位置（error）。这些字段不是会被替换的命令文本。
  * - `node`：可选，指向问题涉及的节点 id，供 UI 定位标红
  */
 export type ValidationIssue = {
@@ -35,6 +44,15 @@ export type ValidationIssue = {
     | 'EDGE_UNKNOWN_NODE'
     | 'CYCLE'
     | 'ORPHAN_NODE'
+    | 'UNKNOWN_INPUT'
+    | 'LIST_INPUT_PLACEHOLDER'
+    | 'MALFORMED_PLACEHOLDER'
+    | 'PLACEHOLDER_NOT_ALLOWED'
+    | 'DUPLICATE_GROUP'
+    | 'UNKNOWN_GROUP'
+    | 'CONTROL_IN_GROUP'
+    | 'INVALID_FOREACH_SOURCE'
+    | 'INVALID_LOOP_UNTIL'
   message: string
   node?: string
 }
@@ -87,6 +105,72 @@ export function findCycle(nodes: string[], edges: PipelineEdge[]): string[] | nu
   return cycle
 }
 
+/** 占位符的固定前缀；不含它的文本不做任何扫描。 */
+const PLACEHOLDER_PREFIX = '${input.'
+
+/**
+ * 检查一段允许占位符的文本（command、verify、instructions），问题追加到 issues。
+ *
+ * 写坏的占位符只报一条 MALFORMED_PLACEHOLDER 就停止，同一段文本里的其余
+ * 占位符不再检查。写法完整的占位符按名字去重（按首次出现的顺序），
+ * 同一段文本里重复引用同一个输入只报一次。
+ *
+ * node 存在时随 issue 输出，供 UI 定位；顶层 verify 的问题没有 node，
+ * issue 上也不带这个键。
+ */
+function checkPlaceholders(
+  text: string,
+  location: string,
+  inputTypes: ReadonlyMap<string, PipelineInput['type']>,
+  node: string | undefined,
+  issues: ValidationIssue[],
+): void {
+  if (!text.includes(PLACEHOLDER_PREFIX)) return
+  const anchor = node === undefined ? {} : { node }
+  if (hasMalformedInputPlaceholder(text)) {
+    issues.push({
+      level: 'error', code: 'MALFORMED_PLACEHOLDER',
+      message: `malformed input placeholder in ${location}`, ...anchor,
+    })
+    return
+  }
+  const seen = new Set<string>()
+  for (const name of findInputPlaceholders(text)) {
+    if (seen.has(name)) continue
+    seen.add(name)
+    if (!inputTypes.has(name)) {
+      issues.push({
+        level: 'error', code: 'UNKNOWN_INPUT',
+        message: `unknown input "${name}" in ${location}`, ...anchor,
+      })
+    } else if (inputTypes.get(name) === 'list') {
+      issues.push({
+        level: 'error', code: 'LIST_INPUT_PLACEHOLDER',
+        message: `list input "${name}" cannot be used as a placeholder in ${location}`, ...anchor,
+      })
+    }
+  }
+}
+
+/**
+ * 占位符不允许出现的位置：只要出现 `${input.` 就报一条
+ * PLACEHOLDER_NOT_ALLOWED，不区分写法是否完整——这些字段本来就不该有
+ * 占位符，按哪种写法写都是错的。
+ */
+function rejectPlaceholders(
+  text: string | undefined,
+  location: string,
+  node: string | undefined,
+  issues: ValidationIssue[],
+): void {
+  if (text === undefined || !text.includes(PLACEHOLDER_PREFIX)) return
+  issues.push({
+    level: 'error', code: 'PLACEHOLDER_NOT_ALLOWED',
+    message: `input placeholders are not allowed in ${location}`,
+    ...(node === undefined ? {} : { node }),
+  })
+}
+
 /**
  * 图级校验入口。规则按序执行（顺序只影响 issues 输出次序）：
  * 1. id 唯一性（DUPLICATE_ID，error）
@@ -97,6 +181,9 @@ export function findCycle(nodes: string[], edges: PipelineEdge[]): string[] | nu
  *    避免同一问题被 CYCLE 与 EDGE_UNKNOWN_NODE 双重报告
  * 6. 孤儿节点（ORPHAN_NODE，warning）——单节点图豁免（ids.length === 1 时
  *    唯一节点无边是合法形态）
+ * 7. 占位符（UNKNOWN_INPUT / LIST_INPUT_PLACEHOLDER / MALFORMED_PLACEHOLDER /
+ *    PLACEHOLDER_NOT_ALLOWED，error）——`${input.<name>}` 只能出现在
+ *    command、verify 和 instructions 里，并且必须指向已声明的非 list 输入
  */
 export function validateGraph(pipeline: Pipeline): ValidationIssue[] {
   const issues: ValidationIssue[] = []
@@ -181,6 +268,169 @@ export function validateGraph(pipeline: Pipeline): ValidationIssue[] {
         level: 'warning', code: 'ORPHAN_NODE',
         message: `node "${id}" has no edges`, node: id,
       })
+    }
+  }
+
+  // 规则 7：占位符。command、verify、instructions 是会被替换的命令文本，
+  // 逐段检查写法和名字；其余位置只要出现 `${input.` 就拒绝。先扫节点上的
+  // 命令文本，再扫顶层与输入、env、边，最后扫节点上不允许占位符的字段
+  const inputTypes = new Map<string, PipelineInput['type']>()
+  for (const input of pipeline.inputs ?? []) inputTypes.set(input.name, input.type)
+  const check = (text: string, location: string, node?: string): void => {
+    checkPlaceholders(text, location, inputTypes, node, issues)
+  }
+  const reject = (text: string | undefined, location: string, node?: string): void => {
+    rejectPlaceholders(text, location, node, issues)
+  }
+  for (const node of pipeline.nodes) {
+    const at = (field: string): string => `node "${node.id}" ${field}`
+    if (node.command !== undefined) check(node.command, at('command'), node.id)
+    for (const command of node.verify ?? []) check(command, at('verify'), node.id)
+    if (node.instructions !== undefined) check(node.instructions, at('instructions'), node.id)
+  }
+  pipeline.verify?.forEach((command, index) => {
+    check(command, `pipeline verify command ${index + 1}`)
+  })
+  reject(pipeline.description, 'the pipeline description')
+  for (const input of pipeline.inputs ?? []) {
+    reject(input.description, `input "${input.name}" description`)
+    reject(input.default, `input "${input.name}" default`)
+  }
+  for (const env of pipeline.env ?? []) {
+    reject(env.description, `env "${env.name}" description`)
+  }
+  for (const { from, to, label } of edges) {
+    reject(label, `the label of edge ${from} -> ${to}`)
+  }
+  for (const node of pipeline.nodes) {
+    const at = (field: string): string => `node "${node.id}" ${field}`
+    reject(node.template, at('template'), node.id)
+    reject(node.model, at('model'), node.id)
+    reject(node.provider, at('provider'), node.id)
+    for (const tool of node.tools ?? []) reject(tool, at('tools'), node.id)
+    for (const output of node.outputs ?? []) {
+      reject(output.description, `node "${node.id}" output "${output.name}" description`, node.id)
+    }
+  }
+
+  // P1 scope 规则追加在既有规则之后，保证不含 groups 的旧流水线问题顺序不变。
+  const groups = pipeline.groups ?? []
+  const allNodeIds = new Set(ids)
+  for (const group of groups) {
+    for (const node of group.nodes) {
+      if (allNodeIds.has(node.id)) {
+        issues.push({ level: 'error', code: 'DUPLICATE_ID', message: `duplicate node id "${node.id}"`, node: node.id })
+      }
+      allNodeIds.add(node.id)
+    }
+  }
+
+  const groupIds = new Set<string>()
+  for (const group of groups) {
+    if (groupIds.has(group.id)) {
+      issues.push({ level: 'error', code: 'DUPLICATE_GROUP', message: `duplicate group id "${group.id}"` })
+    }
+    groupIds.add(group.id)
+  }
+
+  for (const node of pipeline.nodes) {
+    if ((node.type === 'foreach' || node.type === 'loop') && node.body !== undefined && !groupIds.has(node.body)) {
+      issues.push({ level: 'error', code: 'UNKNOWN_GROUP', message: `node "${node.id}" references unknown group "${node.body}"`, node: node.id })
+    }
+  }
+
+  for (const group of groups) {
+    const groupNodeIds = group.nodes.map(node => node.id)
+    const groupIdSet = new Set(groupNodeIds)
+    const groupEdges = (group.edges ?? []).map(normalizeEdge)
+    for (const node of group.nodes) {
+      if (CONTROL_NODE_TYPES.includes(node.type as 'foreach' | 'loop')) {
+        issues.push({ level: 'error', code: 'CONTROL_IN_GROUP', message: `control node "${node.id}" is not allowed in group "${group.id}"`, node: node.id })
+      }
+      if (node.command !== undefined) check(node.command, `node "${node.id}" command`, node.id)
+      for (const command of node.verify ?? []) check(command, `node "${node.id}" verify`, node.id)
+      if (node.instructions !== undefined) check(node.instructions, `node "${node.id}" instructions`, node.id)
+      reject(node.template, `node "${node.id}" template`, node.id)
+      reject(node.model, `node "${node.id}" model`, node.id)
+      reject(node.provider, `node "${node.id}" provider`, node.id)
+      for (const tool of node.tools ?? []) reject(tool, `node "${node.id}" tools`, node.id)
+      for (const output of node.outputs ?? []) {
+        reject(output.description, `node "${node.id}" output "${output.name}" description`, node.id)
+      }
+    }
+    reject(group.description, `group "${group.id}" description`)
+
+    const groupSeenEdges = new Set<string>()
+    const groupOutgoing = new Map<string, Set<string>>()
+    for (const edge of groupEdges) {
+      const key = JSON.stringify([edge.from, edge.to, edge.when])
+      if (groupSeenEdges.has(key)) {
+        issues.push({ level: 'error', code: 'DUPLICATE_EDGE', message: `duplicate edge ${edge.from} -> ${edge.to} (${edge.when}) in group "${group.id}"`, node: edge.from })
+      }
+      groupSeenEdges.add(key)
+      const conditions = groupOutgoing.get(edge.from) ?? new Set<string>()
+      conditions.add(edge.when)
+      groupOutgoing.set(edge.from, conditions)
+      if (!groupIdSet.has(edge.from) || !groupIdSet.has(edge.to)) {
+        issues.push({ level: 'error', code: 'EDGE_UNKNOWN_NODE', message: `edge [${edge.from}, ${edge.to}] in group "${group.id}" references unknown node` })
+      }
+    }
+    for (const [node, conditions] of groupOutgoing) {
+      if (conditions.has('always') && conditions.size > 1) {
+        issues.push({ level: 'error', code: 'INVALID_BRANCH', message: `node "${node}" in group "${group.id}" mixes always and conditional outgoing edges`, node })
+      }
+    }
+    const knownGroupEdges = groupEdges.filter(edge => groupIdSet.has(edge.from) && groupIdSet.has(edge.to))
+    const groupCycle = findCycle(groupNodeIds, knownGroupEdges)
+    if (groupCycle !== null) {
+      issues.push({ level: 'error', code: 'CYCLE', message: `group "${group.id}" contains a cycle: ${groupCycle.join(' -> ')}` })
+    }
+    const groupConnected = new Set(groupEdges.flatMap(({ from, to }) => [from, to]))
+    for (const id of groupNodeIds) {
+      if (!groupConnected.has(id) && groupNodeIds.length > 1) {
+        issues.push({ level: 'warning', code: 'ORPHAN_NODE', message: `node "${id}" in group "${group.id}" has no edges`, node: id })
+      }
+    }
+  }
+
+  const topEdges = pipeline.edges.map(normalizeEdge)
+  const reachable = (from: string, to: string): boolean => {
+    const queue = [from]
+    const visited = new Set(queue)
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const current = queue[cursor]
+      if (current === to) return true
+      for (const edge of topEdges) {
+        if (edge.from !== current || visited.has(edge.to)) continue
+        visited.add(edge.to)
+        queue.push(edge.to)
+      }
+    }
+    return false
+  }
+  const inputByName = new Map((pipeline.inputs ?? []).map(input => [input.name, input]))
+  const topById = new Map(pipeline.nodes.map(node => [node.id, node]))
+  for (const node of pipeline.nodes) {
+    if (node.type === 'foreach' && node.over !== undefined) {
+      let valid = inputByName.get(node.over)?.type === 'list'
+      const output = /^output:([a-z][a-z0-9-]*)\.([a-z][a-z0-9-]*)$/.exec(node.over)
+      if (output !== null) {
+        const producer = topById.get(output[1]!)
+        valid = producer !== undefined
+          && producer.outputs?.some(item => item.name === output[2]) === true
+          && reachable(producer.id, node.id)
+          && producer.id !== node.id
+      }
+      if (!valid) {
+        issues.push({ level: 'error', code: 'INVALID_FOREACH_SOURCE', message: `foreach node "${node.id}" has invalid source "${node.over}"`, node: node.id })
+      }
+    }
+    if (node.type === 'loop' && node.until !== undefined && node.body !== undefined) {
+      const body = groups.find(group => group.id === node.body)
+      const target = body?.nodes.find(item => item.id === node.until?.node)
+      if (target === undefined || target.verify === undefined) {
+        issues.push({ level: 'error', code: 'INVALID_LOOP_UNTIL', message: `loop node "${node.id}" until target "${node.until.node}" must be a verified node in group "${node.body}"`, node: node.id })
+      }
     }
   }
 

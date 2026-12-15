@@ -128,6 +128,79 @@ afterEach(() => {
 })
 
 describe('Canvas Studio 集成', () => {
+  it('inputs panel adds, edits and removes inputs and the saved yaml keeps them', async () => {
+    const { wrapper } = await mountCanvas()
+    await wrapper.get('[data-testid="inputs-open"]').trigger('click')
+    await wrapper.get('[data-testid="input-add"]').trigger('click')
+    const name = wrapper.get<HTMLInputElement>('[data-testid="input-name"]')
+    expect(name.element.value).toBe('input')
+    await name.setValue('branch')
+    await name.trigger('change')
+    const defaultValue = wrapper.get('[data-testid="input-default"]')
+    await defaultValue.setValue('feature/demo')
+    await defaultValue.trigger('change')
+    await wrapper.get('[data-testid="input-required"]').setValue(true)
+    await settle()
+    const draft = parse(vi.mocked(validatePipeline).mock.calls.at(-1)?.[1] ?? '') as Record<string, unknown>
+    expect(draft.inputs).toEqual([{ name: 'branch', required: true }])
+
+    await wrapper.get('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(putPipeline).mock.calls[0]?.[1]).toContain('inputs:')
+
+    await wrapper.get('[data-testid="input-remove"]').trigger('click')
+    await settle()
+    const removed = parse(vi.mocked(validatePipeline).mock.calls.at(-1)?.[1] ?? '') as Record<string, unknown>
+    expect(removed).not.toHaveProperty('inputs')
+  })
+
+  it('removing or renaming a referenced input is refused', async () => {
+    const yaml = [
+      'apiVersion: caesarflow/v1',
+      'name: demo',
+      'targets: [claude-code]',
+      'inputs:',
+      '  - name: branch',
+      'nodes:',
+      '  - id: checkout',
+      '    type: command',
+      '    command: git checkout ${input.branch}',
+      'edges: []',
+      '',
+    ].join('\n')
+    vi.mocked(getPipeline).mockResolvedValueOnce({ name: 'demo', yaml, revision: 'r1', projectId: 'p1' })
+    const { wrapper } = await mountCanvas()
+    await wrapper.get('[data-testid="inputs-open"]').trigger('click')
+    await wrapper.get('[data-testid="input-remove"]').trigger('click')
+    expect(wrapper.get('[data-testid="input-reference-error"]').text()).toContain('仍有步骤引用 ${input.branch}：checkout')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="input-name"]').element.value).toBe('branch')
+
+    const name = wrapper.get('[data-testid="input-name"]')
+    await name.setValue('main')
+    await name.trigger('change')
+    expect(wrapper.get('[data-testid="input-reference-error"]').text()).toContain('checkout')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="input-name"]').element.value).toBe('branch')
+    await settle()
+    const draft = parse(vi.mocked(validatePipeline).mock.calls.at(-1)?.[1] ?? '') as Record<string, unknown>
+    expect(draft.inputs).toEqual([{ name: 'branch' }])
+  })
+
+  it('env and verify written in yaml mode survive canvas edits and save', async () => {
+    const yaml = BASE.replace(
+      'nodes:',
+      ['env:', '  - name: GH_HOST', '    required: true', 'verify: [echo ok]', 'nodes:'].join('\n'),
+    )
+    vi.mocked(getPipeline).mockResolvedValueOnce({ name: 'demo', yaml, revision: 'r1', projectId: 'p1' })
+    const { wrapper } = await mountCanvas()
+    await wrapper.findAll('[data-testid="target-chip"]')[1]!.trigger('click')
+    await settle()
+    await wrapper.get('[data-testid="save"]').trigger('click')
+    await flushPromises()
+    const saved = parse(vi.mocked(putPipeline).mock.calls[0]?.[1] ?? '') as Record<string, unknown>
+    expect(saved.env).toEqual([{ name: 'GH_HOST', required: true }])
+    expect(saved.verify).toEqual(['echo ok'])
+  })
+
   it('编辑部署目标后，保存之前不能打开部署预览', async () => {
     const { wrapper } = await mountCanvas()
     const deploy = wrapper.get<HTMLButtonElement>('[data-testid="deploy-open"]')

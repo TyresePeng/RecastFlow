@@ -12,7 +12,7 @@
 import { Command } from 'commander'
 import { openBrowser } from './open-browser.js'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { cancel, confirm, intro, isCancel, multiselect, outro, select } from '@clack/prompts'
 import { CLI_IDS, loadPipeline, rollbackLast } from '@recastflow/core'
 import type { CliId } from '@recastflow/core'
@@ -25,6 +25,7 @@ import { buildPipelineYaml, nextAvailablePath } from './init.js'
 import { formatObserveOutcome, parseObserveTargets, runObserve } from './observe.js'
 import { scanProjectRoots } from './projects.js'
 import { CLI_VERSION } from './version.js'
+import { buildRunPlan, formatRunPlan } from './run.js'
 
 const program = new Command()
 
@@ -62,6 +63,45 @@ program
       console.warn(`warning [${w.code}] ${w.message}`)
     }
     console.log(`OK ${file} (${result.pipeline.nodes.length} nodes, ${result.pipeline.edges.length} edges)`)
+  })
+
+program
+  .command('run')
+  .description('Inspect a pipeline execution plan')
+  .argument('<file>', 'path to *.cf.yaml')
+  .option('--plan', 'print the execution plan without running tasks')
+  .option('--target <target>', 'target CLI')
+  .option('--json', 'print the plan as JSON')
+  .option('--cwd <dir>', 'working directory')
+  .action((file: string, opts: { plan?: boolean; target?: string; json?: boolean; cwd?: string }) => {
+    if (!opts.plan) {
+      console.error('error: pipeline execution is not available yet; use --plan')
+      process.exit(1)
+    }
+    const cwd = resolve(opts.cwd ?? process.cwd())
+    const filePath = resolve(cwd, file)
+    let text: string
+    try {
+      text = readFileSync(filePath, 'utf8')
+    } catch {
+      console.error(`cannot read file: ${filePath}`)
+      process.exit(2)
+    }
+    const result = loadPipeline(text)
+    if (!result.ok) {
+      console.error(`INVALID ${filePath}\n${result.error}`)
+      process.exit(2)
+    }
+    try {
+      const plan = buildRunPlan(result.pipeline, opts.target as CliId | undefined)
+      for (const warning of [...result.warnings.map(item => `[${item.code}] ${item.message}`), ...plan.warnings]) {
+        console.warn(`warning ${warning}`)
+      }
+      console.log(formatRunPlan(plan, opts.json === true))
+    } catch (error: unknown) {
+      console.error(`error: ${error instanceof Error ? error.message : String(error)}`)
+      process.exit(2)
+    }
   })
 
 // deploy 的分支语义（退出码契约）：

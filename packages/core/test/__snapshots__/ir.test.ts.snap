@@ -1,0 +1,160 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`PipelineIR > pins the normalized control-flow IR shape 1`] = `
+{
+  "apiVersion": "caesarflow/v1",
+  "env": [
+    {
+      "name": "GH_HOST",
+      "required": true,
+    },
+  ],
+  "inputs": [
+    {
+      "name": "services",
+      "required": true,
+      "type": "list",
+    },
+    {
+      "default": "main",
+      "name": "branch",
+      "required": false,
+      "type": "string",
+    },
+  ],
+  "maxParallel": 4,
+  "name": "runtime-plan",
+  "scopes": {
+    "deploy-one": {
+      "edges": [],
+      "nodes": [
+        {
+          "continueOnError": false,
+          "deps": [],
+          "executor": "agent",
+          "id": "build",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 2,
+            "on": "always",
+          },
+          "spec": {
+            "instructions": "Build it",
+          },
+          "timeoutMs": undefined,
+          "verify": [],
+        },
+      ],
+    },
+    "upgrade-one": {
+      "edges": [],
+      "nodes": [
+        {
+          "continueOnError": false,
+          "deps": [],
+          "executor": "command",
+          "id": "compile",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always",
+          },
+          "spec": {
+            "command": "pnpm build",
+          },
+          "timeoutMs": undefined,
+          "verify": [
+            "pnpm test",
+          ],
+        },
+      ],
+    },
+  },
+  "top": {
+    "edges": [
+      {
+        "from": "checkout",
+        "to": "deploy",
+        "when": "always",
+      },
+      {
+        "from": "deploy",
+        "to": "upgrade",
+        "when": "always",
+      },
+    ],
+    "nodes": [
+      {
+        "continueOnError": false,
+        "deps": [],
+        "executor": "command",
+        "id": "checkout",
+        "outputs": [
+          "sha",
+        ],
+        "retry": {
+          "backoffMs": 0,
+          "max": 0,
+          "on": "always",
+        },
+        "spec": {
+          "command": "git checkout \${input.branch}",
+        },
+        "timeoutMs": undefined,
+        "verify": [],
+      },
+      {
+        "continueOnError": false,
+        "deps": [
+          "checkout",
+        ],
+        "executor": "foreach",
+        "id": "deploy",
+        "outputs": [],
+        "retry": {
+          "backoffMs": 0,
+          "max": 0,
+          "on": "always",
+        },
+        "spec": {
+          "as": "service",
+          "body": "deploy-one",
+          "maxParallel": 2,
+          "over": "services",
+        },
+        "timeoutMs": undefined,
+        "verify": [],
+      },
+      {
+        "continueOnError": false,
+        "deps": [
+          "deploy",
+        ],
+        "executor": "loop",
+        "id": "upgrade",
+        "outputs": [],
+        "retry": {
+          "backoffMs": 0,
+          "max": 0,
+          "on": "always",
+        },
+        "spec": {
+          "body": "upgrade-one",
+          "max": 3,
+          "until": {
+            "node": "compile",
+            "verify": "pass",
+          },
+        },
+        "timeoutMs": undefined,
+        "verify": [],
+      },
+    ],
+  },
+  "verify": [
+    "echo ok",
+  ],
+}
+`;

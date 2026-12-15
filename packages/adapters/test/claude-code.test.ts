@@ -14,6 +14,9 @@ const pipeline = loaded.pipeline as Pipeline
 const mixed = loadPipeline(readFileSync(new URL('./fixtures/mixed.cf.yaml', import.meta.url), 'utf8'))
 if (!mixed.ok) throw new Error('mixed fixture must be valid')
 const mixedPipeline = mixed.pipeline as Pipeline
+const runtime = loadPipeline(readFileSync(new URL('./fixtures/runtime.cf.yaml', import.meta.url), 'utf8'))
+if (!runtime.ok) throw new Error('runtime fixture must be valid')
+const runtimePipeline = runtime.pipeline as Pipeline
 const conditionalPipeline: Pipeline = {
   apiVersion: 'caesarflow/v1', name: 'conditional', targets: ['claude-code'],
   nodes: [
@@ -66,6 +69,15 @@ describe('claudeCodeAdapter.compile (example)', () => {
       expect(f.path.includes('..')).toBe(false)
     }
   })
+  it('compiles inputs, task instructions and verification of the example', () => {
+    const entry = byPath.get('.claude/commands/pipeline-feature-dev.md') ?? ''
+    expect(entry).toContain('Inputs:')
+    expect(entry).toContain('- branch (default "main"): 本次特性所在的分支')
+    expect(entry).toContain('Pipeline verification:')
+    expect(entry).toContain('- pnpm lint')
+    expect(entry).toContain('Verify: run "pnpm test" after this step')
+    expect(byPath.get('.claude/agents/specify.md')).toContain('## Task\n基于 ${input.branch} 分支编写规格说明\n\n## Flow')
+  })
   it('GOLDEN: full compile output is pinned', () => {
     expect(files).toMatchSnapshot()
   })
@@ -83,6 +95,38 @@ describe('claudeCodeAdapter.compile (mixed)', () => {
     expect(byPath.get('.claude/agents/custom.md')).toContain('Ensure the "Agent" (formerly "Task") tool is available to this wrapper.')
   })
   it('GOLDEN: mixed compile output is pinned', () => {
+    expect(files).toMatchSnapshot()
+  })
+})
+
+describe('claudeCodeAdapter.compile (runtime fields)', () => {
+  const files = claudeCodeAdapter.compile(runtimePipeline, emptyRoot)
+  const byPath = new Map(files.map(f => [f.path, f.content]))
+
+  it('task instructions land between the builtin template and the flow section', () => {
+    const audit = byPath.get('.claude/agents/audit.md') ?? ''
+    expect(audit).toContain('Implement exactly the assigned task from the plan. Keep changes minimal and consistent with existing style.\n\n## Task\n审查 ${input.branch} 上的变更\n\n## Flow')
+  })
+  it('entry command lists inputs, verification and pipeline checks', () => {
+    const entry = byPath.get('.claude/commands/pipeline-runtime-demo.md') ?? ''
+    expect(entry).toContain('Inputs:')
+    expect(entry).toContain('Verify: run "pnpm test" after this step')
+    expect(entry).toContain('On failure: continue with the next step')
+    expect(entry).toContain('Pipeline verification:')
+  })
+  it('provider does not change the compiled files', () => {
+    const withoutProvider: Pipeline = {
+      ...runtimePipeline,
+      nodes: runtimePipeline.nodes.map(n => {
+        if (n.id !== 'audit') return n
+        const stripped = { ...n }
+        delete stripped.provider
+        return stripped
+      }),
+    }
+    expect(claudeCodeAdapter.compile(withoutProvider, emptyRoot)).toEqual(files)
+  })
+  it('GOLDEN: runtime compile output is pinned', () => {
     expect(files).toMatchSnapshot()
   })
 })
@@ -146,6 +190,24 @@ describe('claudeCodeAdapter.compile (edge cases)', () => {
       }
       expect(() => claudeCodeAdapter.compile(p, emptyRoot)).toThrow(/template/)
     }
+  })
+  it('skill node with instructions puts the Task section between the skill body and the flow section', () => {
+    const p: Pipeline = {
+      apiVersion: 'caesarflow/v1', name: 'skilltask', targets: ['claude-code'],
+      nodes: [{ id: 'flow', type: 'skill', template: 'git-workflow', instructions: '只提交相关文件' }],
+      edges: [],
+    }
+    const skill = claudeCodeAdapter.compile(p, emptyRoot).find(f => f.path === '.claude/skills/git-workflow/SKILL.md')
+    expect(skill?.content).toContain('no leftover debug code.\n\n## Task\n只提交相关文件\n\n## Flow')
+  })
+  it('non-builtin agent with instructions puts the Task section between the spawn hint and the flow section', () => {
+    const p: Pipeline = {
+      apiVersion: 'caesarflow/v1', name: 'delegatetask', targets: ['claude-code'],
+      nodes: [{ id: 'custom', type: 'agent', template: 'legacy-reviewer', instructions: '只审查变更' }],
+      edges: [],
+    }
+    const agent = claudeCodeAdapter.compile(p, emptyRoot).find(f => f.path === '.claude/agents/custom.md')
+    expect(agent?.content).toContain('tool is available to this wrapper.\n\n## Task\n只审查变更\n\n## Flow')
   })
 })
 

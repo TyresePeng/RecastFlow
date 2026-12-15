@@ -53,10 +53,15 @@ edges:
 
 ```bash
 recastflow validate review.cf.yaml
+recastflow run review.cf.yaml --plan
 recastflow deploy review.cf.yaml --targets claude-code
 ```
 
 Deployment previews the changes before writing native CLI files into the current project. After confirming, open or restart the target CLI and run `/pipeline-review`. The human review gate tells the CLI to ask for confirmation; RecastFlow does not enforce a runtime pause.
+
+`recastflow run <file> --plan` prints the selected target, normalized task order, executor type, command or gate details, agent/skill selection, verification commands, nested control-flow bodies, and the pipeline IR hash. It is a summary: inputs, environment declarations, instructions, outputs, retry, timeout, and continuation policy remain in the YAML and are not expanded in the displayed plan. The hash is calculated from the normalized `PipelineIR`, which includes more policy data than the displayed summary. Use `--target claude-code|opencode`, `--json`, or `--cwd <dir>` as needed. This release does not execute pipeline tasks: omitting `--plan` exits with an error. Execution, retries, gate pauses, and dynamic `foreach` / `loop` expansion remain the responsibility of the deployed host-CLI instructions.
+
+The `caesarflow/v1` DSL supports `agent`, `skill`, `gate`, and `command` steps plus top-level `foreach` and `loop` controls. A control references a one-level group whose body contains ordinary steps. See the [full DSL and validation reference](https://github.com/TyresePeng/RecastFlow/blob/main/docs/reference.md#pipeline-dslcaesarflowv1).
 
 ## Monitor across projects
 
@@ -64,6 +69,7 @@ Use `recastflow bind --global` to enable monitoring in your user-level CLI confi
 
 | Command | Use it to |
 | --- | --- |
+| `recastflow run <file> --plan` | Inspect a text or JSON execution plan without running tasks. |
 | `recastflow doctor` | Diagnose global bindings, token usage collection, the recorder and local service health. |
 | `recastflow rollback` | Restore files overwritten by the last backed-up project deployment. |
 | `recastflow unbind --global` | Remove RecastFlow's user-level bindings while keeping session history. Package managers do not run scripts on uninstall, so after you remove the package the recorder removes RecastFlow's own bindings by itself once a CLI event fires. Run this command to remove them right away. |

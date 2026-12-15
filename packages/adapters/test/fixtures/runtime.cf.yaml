@@ -1,0 +1,20 @@
+# P0 运行时字段的编译 fixture：顶层 inputs/env/verify 与节点新字段全覆盖（不含控制节点和 groups）。
+apiVersion: caesarflow/v1
+name: runtime-demo
+description: 演示输入、验收与重试的编译产物
+targets: [claude-code, opencode]
+inputs:
+  - { name: branch, description: 要发布的分支, default: feature/demo }
+  - { name: services, type: list, required: true }
+env:
+  - { name: GH_HOST, required: true }
+verify:
+  - echo pipeline-ok
+nodes:
+  - { id: checkout, type: command, command: "git checkout ${input.branch}", retry: { max: 3, on: transient, backoffMs: 5000 } }
+  - { id: audit, type: agent, template: implementer, provider: anthropic,
+      instructions: "审查 ${input.branch} 上的变更", verify: ["pnpm test"], outputs: [{ name: report, type: json }],
+      retry: { max: 2 }, timeoutMs: 900000 }
+  - { id: approve, type: gate, mode: human }
+  - { id: build, type: command, command: "pnpm build", verify: ["pnpm test"], timeoutMs: 600000, continueOnError: true }
+edges: [[checkout, audit], [audit, approve], [approve, build]]

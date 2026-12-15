@@ -11,6 +11,9 @@ mode: 'subagent'
 
 Write a concise spec (problem, goals, non-goals, acceptance criteria) to the artifact path assigned by the pipeline.
 
+## Task
+基于 \${input.branch} 分支编写规格说明
+
 ## Flow
 - Upstream: No upstream node. Gather requirements from the user request.
 - Your artifact: write your result to docs/recastflow/feature-dev/specify.md.
@@ -43,9 +46,13 @@ mode: 'subagent'
 
 Implement exactly the assigned task from the plan. Keep changes minimal and consistent with existing style.
 
+## Task
+按已批准的计划在 \${input.branch} 分支上实现
+
 ## Flow
 - Upstream: human-review. Read their artifacts under docs/recastflow/feature-dev/ before starting.
 - Your artifact: write your result to docs/recastflow/feature-dev/implement.md.
+- Acceptance checks: after this step, run "pnpm test"; every command must exit 0.
 - Downstream: none. This is the final step.
 ",
     "path": ".opencode/agent/implement.md",
@@ -57,11 +64,19 @@ Implement exactly the assigned task from the plan. Keep changes minimal and cons
 Execute the following steps strictly in order. All artifacts go under
 docs/recastflow/feature-dev/<node-id>.md. Read upstream artifacts before each step.
 
+Inputs:
+- branch (default "main"): 本次特性所在的分支
+Ask the user for required inputs before starting. When a step references \`\${input.<name>}\`, pass the collected value along.
+
 1. specify: agent (spec-writer) — delegate via the subagent named "specify"
 2. plan: agent (planner) — delegate via the subagent named "plan"
 3. human-review: GATE (wait for human approval before continuing)
    Use an AskUserQuestion-style prompt; do NOT proceed without explicit approval.
 4. implement: agent (implementer) — delegate via the subagent named "implement"
+   Verify: run "pnpm test" after this step; every command must exit 0.
+
+Pipeline verification: run every command after the last step; all of them must exit 0.
+- pnpm lint
 
 At every human gate, stop and wait for the user. Do not skip gates.",
     "path": ".opencode/commands/pipeline-feature-dev.md",
@@ -256,6 +271,210 @@ docs/recastflow/mixed-demo/<node-id>.md. Read upstream artifacts before each ste
 3. flow: skill (git-workflow) — follow the skill "git-workflow"
 4. auto: GATE (auto — proceed automatically after summarizing)",
     "path": ".opencode/commands/pipeline-mixed-demo.md",
+  },
+  {
+    "content": "import type { Plugin } from '@opencode-ai/plugin'
+import { appendFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+// recastflow session-event emitter (v2: full-tool telemetry + node events).
+// opencode 1.19.0 calls the spawn tool "task"; v2 renamed it "subagent". Both accepted. V1 plugin API pinned here — Plan 3 supersedes with recastflow hook.
+// Verified at source level against @opencode-ai/plugin 1.19.0 d.ts
+// (hooks spike); the spawn tool args
+// shape is INFERRED, not source-verified — the spike only confirmed the hook
+// input fields (tool/sessionID/callID), so the subagent name is resolved by a
+// defensive multi-key lookup (subagent_type / agent / command), applied to
+// both accepted spawn tool names ("task" and "subagent").
+// - Tool events (Plan 6 observatory): tool.execute.before/after fire for ALL
+//   tools and emit tool_start/tool_done with call IDs and bounded metadata.
+// - Spawn tools ("task"/"subagent") never emit tool events: their lifecycle is
+//   owned by node_start/node_done — a tool event would double-record.
+// - Explicit tool errors and numeric shell exit codes provide result metadata.
+// - GATE SPIKE conclusion (see compile source header for evidence): opencode
+//   1.19.0 has NO question-style tool; the only "asks the user" surface is
+//   permission.ask, which fires on every permission-gated call and lets the
+//   plugin decide allow/deny — mapping it to gate_wait/gate_pass would flood
+//   the timeline with non-gate noise and risks host behavior changes. Gates
+//   therefore stay claude-code-only; no gate events are emitted here.
+// Non-pipeline subagents (Explore, general-purpose, user-defined) are captured
+// too; consumers filter by pipeline node ids.
+// sessionID is camelCase per the opencode API (claude-code uses session_id).
+// Plugins must never break the host CLI: every hook body swallows errors.
+
+const COMMAND_LIMIT = 200
+const DESCRIPTION_LIMIT = 160
+// File-class tools carry the target path under one of these keys (varies across
+// opencode versions: camelCase filePath vs snake_case file_path). Multi-key
+// lookup mirrors the spawn-tool name resolution below.
+const FILE_PATH_KEYS = ['file_path', 'filePath', 'notebook_path', 'notebookPath']
+
+// Extract a file path or a bounded shell command and its tool-supplied description.
+const metadataOf = (tool: string, args: unknown): Record<string, string> => {
+  if (typeof args !== 'object' || args === null) return {}
+  const record = args as Record<string, unknown>
+  if (tool === 'grep' || tool === 'glob' || tool === 'glob_tool') {
+    const { pattern, path } = record
+    return {
+      ...(typeof pattern === 'string' && pattern.length > 0 ? { pattern: pattern.slice(0, COMMAND_LIMIT) } : {}),
+      ...(typeof path === 'string' && path.length > 0 ? { scope: path.slice(0, 4096) } : {}),
+    }
+  }
+  for (const key of FILE_PATH_KEYS) {
+    const value = record[key]
+    if (typeof value === 'string' && value.length > 0) return { path: value }
+  }
+  if (tool === 'bash') {
+    const { command, description: rawDescription } = record
+    const description = typeof rawDescription === 'string'
+      ? rawDescription.trim().slice(0, DESCRIPTION_LIMIT).trimEnd()
+      : ''
+    return {
+      ...(typeof command === 'string' && command.length > 0 ? { command: command.slice(0, COMMAND_LIMIT) } : {}),
+      ...(description ? { description } : {}),
+    }
+  }
+  return {}
+}
+
+const writeRecord = async (sessionID: string, record: Record<string, unknown>): Promise<void> => {
+  // NOTE: assumes opencode is launched at the project root; a subdirectory
+  // launch writes to <subdir>/.caesarflow/sessions. Plan 3's "recastflow
+  // hook" will resolve the root by walking up for .caesarflow/ instead.
+  const dir = join(process.cwd(), '.caesarflow', 'sessions')
+  await mkdir(dir, { recursive: true })
+  // sessionID is host-generated (UUID in practice); sanitize is defense-in-depth.
+  const safe = sessionID.replace(/[^A-Za-z0-9_-]/g, '_')
+  await appendFile(join(dir, safe + '.jsonl'), JSON.stringify(record) + '\\n')
+}
+
+const resolveNode = (args: unknown): string | null => {
+  if (typeof args !== 'object' || args === null) return null
+  const record = args as Record<string, unknown>
+  for (const key of ['subagent_type', 'agent', 'command']) {
+    const value = record[key]
+    if (typeof value === 'string' && value.length > 0) return value
+  }
+  return null
+}
+
+const isSpawn = (tool: string): boolean => tool === 'task' || tool === 'subagent'
+const validCall = (callId: unknown): callId is string => typeof callId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(callId)
+const callInfo = (callId: unknown) => validCall(callId) ? { callId } : {}
+
+export const caesarflowPlugin: Plugin = async () => {
+  return {
+    'tool.execute.before': async (input, output) => {
+      try {
+        if (isSpawn(input.tool)) {
+          const node = resolveNode(output.args)
+          if (!node) return // unknown node: skip silently (node must be a string)
+          await writeRecord(input.sessionID, { ts: Date.now(), event: 'node_start', node: node })
+          return
+        }
+        if (typeof input.tool !== 'string' || input.tool.length === 0) return
+        await writeRecord(input.sessionID, { ts: Date.now(), event: 'tool_start', tool: input.tool, ...callInfo(input.callID), ...metadataOf(input.tool, output.args) })
+      } catch {
+        // hooks must never break the host CLI
+      }
+    },
+    'tool.execute.after': async (input, output) => {
+      try {
+        if (isSpawn(input.tool)) {
+          const node = resolveNode(input.args)
+          if (!node) return // unknown node: skip silently (node must be a string)
+          await writeRecord(input.sessionID, { ts: Date.now(), event: 'node_done', node: node })
+          return
+        }
+        if (typeof input.tool !== 'string' || input.tool.length === 0) return
+        const exit = output.metadata?.exit
+        const result = input.tool === 'bash' && Number.isSafeInteger(exit)
+          ? { exitCode: exit, status: exit === 0 ? 'completed' : 'failed' } : {}
+        const description = input.tool === 'bash' ? metadataOf(input.tool, input.args).description : undefined
+        await writeRecord(input.sessionID, { ts: Date.now(), event: 'tool_done', tool: input.tool,
+          ...callInfo(input.callID), ...result, ...(description ? { description } : {}),
+        })
+      } catch {
+        // hooks must never break the host CLI
+      }
+    },
+    event: async ({ event }) => {
+      try {
+        if (event.type !== 'message.part.updated') return
+        const part = event.properties.part
+        if (part.type !== 'tool' || part.state.status !== 'error' || isSpawn(part.tool) || !validCall(part.callID)) return
+        await writeRecord(part.sessionID, { ts: Date.now(), event: 'tool_done', tool: part.tool, callId: part.callID, status: 'failed' })
+      } catch {
+        // hooks must never break the host CLI
+      }
+    },
+  }
+}
+
+export default caesarflowPlugin
+",
+    "path": ".opencode/plugins/caesarflow.ts",
+  },
+]
+`;
+
+exports[`opencodeAdapter.compile (runtime fields) > GOLDEN: runtime compile output is pinned 1`] = `
+[
+  {
+    "content": "---
+name: 'audit'
+description: 'Implements a task per the plan'
+mode: 'subagent'
+---
+
+Implement exactly the assigned task from the plan. Keep changes minimal and consistent with existing style.
+
+## Task
+审查 \${input.branch} 上的变更
+
+## Flow
+- Upstream: checkout. Read their artifacts under docs/recastflow/runtime-demo/ before starting.
+- Your artifact: write your result to docs/recastflow/runtime-demo/audit.md.
+- Outputs: report (json). State them explicitly so the next step can pick them up.
+- Acceptance checks: after this step, run "pnpm test"; every command must exit 0.
+- Downstream: approve. After finishing, hand off there.
+",
+    "path": ".opencode/agent/audit.md",
+  },
+  {
+    "content": "# pipeline runtime-demo
+演示输入、验收与重试的编译产物
+
+Execute the following steps strictly in order. All artifacts go under
+docs/recastflow/runtime-demo/<node-id>.md. Read upstream artifacts before each step.
+
+Inputs:
+- branch (default "feature/demo"): 要发布的分支
+- services (required, list)
+Ask the user for required inputs before starting. When a step references \`\${input.<name>}\`, pass the collected value along.
+
+Environment variables:
+- GH_HOST (required)
+Their values come from the real environment. Never ask the user for them.
+
+1. checkout: run command: git checkout \${input.branch}
+   Retry: up to 3 extra attempts on transient failures, waiting 5000 ms between attempts.
+2. audit: agent (implementer) — delegate via the subagent named "audit"
+   Verify: run "pnpm test" after this step; every command must exit 0.
+   Outputs: report (json)
+   Retry: up to 2 extra attempts after any failure, without waiting between attempts.
+   Timeout: 900000 ms.
+3. approve: GATE (wait for human approval before continuing)
+   Use an AskUserQuestion-style prompt; do NOT proceed without explicit approval.
+4. build: run command: pnpm build
+   Verify: run "pnpm test" after this step; every command must exit 0.
+   Timeout: 600000 ms.
+   On failure: continue with the next step.
+
+Pipeline verification: run every command after the last step; all of them must exit 0.
+- echo pipeline-ok
+
+At every human gate, stop and wait for the user. Do not skip gates.",
+    "path": ".opencode/commands/pipeline-runtime-demo.md",
   },
   {
     "content": "import type { Plugin } from '@opencode-ai/plugin'

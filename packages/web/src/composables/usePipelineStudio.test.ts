@@ -91,6 +91,18 @@ afterEach(() => {
 })
 
 describe('usePipelineStudio YAML 与画布同步', () => {
+  it('setInputs adds, updates and removes top-level inputs', async () => {
+    const { studio } = start()
+    await studio.load()
+
+    studio.setInputs([{ name: 'branch', default: 'feature/dev' }])
+    expect(studio.yamlText.value).toContain('inputs:')
+    expect(document(studio.yamlText.value).inputs).toEqual([{ name: 'branch', default: 'feature/dev' }])
+
+    studio.undo()
+    expect(studio.yamlText.value).not.toContain('inputs:')
+  })
+
   it('uses enabled library skills and keeps the built-in role templates', async () => {
     const { studio, api } = start()
     api.getTemplates.mockResolvedValueOnce({ ...templates, agents: [{ name: 'reviewer' }], skills: [{ name: 'git-workflow' }] })

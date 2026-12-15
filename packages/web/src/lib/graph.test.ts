@@ -53,6 +53,54 @@ const conditionalPipeline: Pipeline = {
   ],
 }
 
+const runtimePipeline: Pipeline = {
+  apiVersion: 'caesarflow/v1',
+  name: 'runtime-demo',
+  targets: ['claude-code'],
+  inputs: [
+    { name: 'branch', default: 'feature/dev' },
+    { name: 'services', type: 'list', required: true },
+  ],
+  env: [{ name: 'GH_HOST', required: true }],
+  verify: ['echo pipeline-ok'],
+  nodes: [
+    {
+      id: 'agent-a',
+      type: 'agent',
+      template: 'spec-writer',
+      instructions: '审查 ${input.branch}',
+      verify: ['pnpm test'],
+      outputs: [{ name: 'report', type: 'json' }],
+      retry: { max: 3, on: 'transient', backoffMs: 5000 },
+      timeoutMs: 900000,
+      continueOnError: true,
+      provider: 'anthropic',
+    },
+    {
+      id: 'cmd-a',
+      type: 'command',
+      command: 'git checkout ${input.branch}',
+      verify: ['pnpm test'],
+      retry: { max: 2 },
+    },
+  ],
+  edges: [['agent-a', 'cmd-a']],
+}
+
+const controlPipeline: Pipeline = {
+  apiVersion: 'caesarflow/v1', name: 'control-demo', targets: ['claude-code'], maxParallel: 4,
+  inputs: [{ name: 'services', type: 'list' }],
+  nodes: [
+    { id: 'each', type: 'foreach', over: 'services', as: 'service', maxParallel: 2, body: 'deploy-one' },
+    { id: 'again', type: 'loop', max: 3, until: { node: 'verify-inner', verify: 'pass' }, body: 'upgrade-one' },
+  ],
+  edges: [['each', 'again']],
+  groups: [
+    { id: 'deploy-one', nodes: [{ id: 'deploy-inner', type: 'agent', template: 'implementer' }], edges: [] },
+    { id: 'upgrade-one', nodes: [{ id: 'verify-inner', type: 'command', command: 'pnpm test', verify: ['pnpm test'] }], edges: [] },
+  ],
+}
+
 describe('graph transforms', () => {
   it('yamlToGraph maps nodes/edges and applies saved positions', () => {
     const graph = yamlToGraph(pipeline, { 'agent-a': { x: 11, y: 22 } })
@@ -119,6 +167,92 @@ describe('graph transforms', () => {
     expect(result.pipeline).toEqual(conditionalPipeline)
   })
 
+  it('yamlToGraph carries top-level and node runtime fields', () => {
+    const graph = yamlToGraph(runtimePipeline)
+    expect(graph.inputs).toEqual(runtimePipeline.inputs)
+    expect(graph.env).toEqual(runtimePipeline.env)
+    expect(graph.verify).toEqual(runtimePipeline.verify)
+    expect(graph.nodes[0]?.retry).toEqual(runtimePipeline.nodes[0]?.retry)
+    expect(graph.nodes[0]?.outputs).toEqual(runtimePipeline.nodes[0]?.outputs)
+    expect(graph.nodes[0]?.provider).toBe('anthropic')
+  })
+
+  it('runtime fields round-trip without data loss', () => {
+    const graph = yamlToGraph(runtimePipeline)
+    expect(graphToPipeline(graph)).toEqual(runtimePipeline)
+    const result = loadPipeline(graphToYaml(graph))
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.pipeline).toEqual(runtimePipeline)
+  })
+
+  it('control nodes, groups and maxParallel round-trip without data loss', () => {
+    const graph = yamlToGraph(controlPipeline)
+    expect(graphToPipeline(graph)).toEqual(controlPipeline)
+    const result = loadPipeline(graphToYaml(graph))
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.pipeline).toEqual(controlPipeline)
+  })
+
+  it('graph copies do not alias the loaded pipeline', () => {
+    const graph = yamlToGraph(runtimePipeline)
+    graph.inputs![0]!.name = 'changed'
+    graph.nodes[0]!.retry!.max = 7
+    graph.nodes[0]!.outputs![0]!.name = 'changed-output'
+
+    expect(runtimePipeline.inputs?.[0]?.name).toBe('branch')
+    expect(runtimePipeline.nodes[0]?.retry?.max).toBe(3)
+    expect(runtimePipeline.nodes[0]?.outputs?.[0]?.name).toBe('report')
+  })
+
+  it('control graph copies do not alias groups, edges or until values', () => {
+    const graph = yamlToGraph(controlPipeline)
+    graph.nodes[1]!.until!.node = 'changed'
+    graph.groups![0]!.nodes[0]!.id = 'changed-inner'
+    graph.groups![0]!.edges!.push(['changed-inner', 'changed-inner'])
+
+    expect(controlPipeline.nodes[1]?.until?.node).toBe('verify-inner')
+    expect(controlPipeline.groups?.[0]?.nodes[0]?.id).toBe('deploy-inner')
+    expect(controlPipeline.groups?.[0]?.edges).toEqual([])
+  })
+
+  it('deep-copies existing group edge values in both directions', () => {
+    const source: Pipeline = {
+      ...controlPipeline,
+      groups: [{
+        id: 'deploy-one',
+        nodes: [
+          { id: 'build-inner', type: 'command', command: 'pnpm build' },
+          { id: 'deploy-inner', type: 'agent' },
+          { id: 'repair-inner', type: 'agent' },
+        ],
+        edges: [
+          ['build-inner', 'deploy-inner'],
+          { from: 'build-inner', to: 'repair-inner', when: 'on-failure', label: 'red' },
+        ],
+      }, controlPipeline.groups![1]!],
+    }
+    const graph = yamlToGraph(source)
+    const graphTuple = graph.groups![0]!.edges![0] as [string, string]
+    const graphObject = graph.groups![0]!.edges![1] as { from: string; to: string; when: 'always' | 'on-success' | 'on-failure'; label?: string }
+    graphTuple[1] = 'repair-inner'
+    graphObject.when = 'on-success'
+    expect(source.groups![0]!.edges).toEqual([
+      ['build-inner', 'deploy-inner'],
+      { from: 'build-inner', to: 'repair-inner', when: 'on-failure', label: 'red' },
+    ])
+
+    const pipelineCopy = graphToPipeline(yamlToGraph(source))
+    const copiedTuple = pipelineCopy.groups![0]!.edges![0] as [string, string]
+    const copiedObject = pipelineCopy.groups![0]!.edges![1] as { from: string; to: string; when: 'always' | 'on-success' | 'on-failure'; label?: string }
+    copiedTuple[1] = 'repair-inner'
+    copiedObject.when = 'on-success'
+    const freshGraph = yamlToGraph(source)
+    expect(freshGraph.groups![0]!.edges).toEqual([
+      ['build-inner', 'deploy-inner'],
+      { from: 'build-inner', to: 'repair-inner', when: 'on-failure', label: 'red' },
+    ])
+  })
+
   it('graphToYaml output rejects invalid graph', () => {
     const base = yamlToGraph(pipeline)
     const selfLoop: GraphData = {
@@ -148,6 +282,13 @@ describe('graph transforms', () => {
           tools: undefined,
           mode: undefined,
           command: undefined,
+          instructions: undefined,
+          verify: undefined,
+          outputs: undefined,
+          retry: undefined,
+          timeoutMs: undefined,
+          continueOnError: undefined,
+          provider: undefined,
           position: { x: 0, y: 0 },
         },
       ],
@@ -157,6 +298,9 @@ describe('graph transforms', () => {
     // schema .strict() 拒绝未知键——undefined 值的字段绝不能产出键
     expect(Object.keys(out.nodes[0] as object).sort()).toEqual(['id', 'type'])
     expect('description' in out).toBe(false)
+    expect('inputs' in out).toBe(false)
+    expect('env' in out).toBe(false)
+    expect('verify' in out).toBe(false)
     expect(out.apiVersion).toBe('caesarflow/v1')
     expect(out.edges).toEqual([])
   })

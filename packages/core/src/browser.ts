@@ -11,6 +11,7 @@
 export * from './cli.js'
 export * from './schema.js'
 export * from './validate.js'
+export * from './placeholders.js'
 export * from './loader.js'
 export * from './session.js'
 export * from './token-usage.js'

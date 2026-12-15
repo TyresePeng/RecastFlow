@@ -1,4 +1,4 @@
-import { CLI_IDS, ID_PATTERN, type NodeType, type Target } from '@recastflow/core'
+import { CLI_IDS, findInputPlaceholders, ID_PATTERN, NODE_FIELD_TYPES, type NodeType, type Target } from '@recastflow/core'
 import { parse as parseYaml, parseDocument } from 'yaml'
 import { ApiError } from '../../lib/api'
 import { slugifyNewId, type GraphData, type GraphNode } from '../../lib/graph'
@@ -20,12 +20,37 @@ export function cloneGraph(graph: GraphData): GraphData {
   return {
     ...graph,
     targets: [...graph.targets],
-    nodes: graph.nodes.map(node => ({
-      ...node,
-      position: { ...node.position },
-      ...(node.tools === undefined ? {} : { tools: [...node.tools] }),
-    })),
+    ...(graph.inputs === undefined ? {} : { inputs: graph.inputs.map(input => ({ ...input })) }),
+    ...(graph.env === undefined ? {} : { env: graph.env.map(item => ({ ...item })) }),
+    ...(graph.verify === undefined ? {} : { verify: [...graph.verify] }),
+    ...(graph.groups === undefined ? {} : {
+      groups: graph.groups.map(group => ({
+        ...group,
+        nodes: group.nodes.map(node => ({
+          ...node,
+          ...(node.tools === undefined ? {} : { tools: [...node.tools] }),
+          ...(node.verify === undefined ? {} : { verify: [...node.verify] }),
+          ...(node.outputs === undefined ? {} : { outputs: node.outputs.map(output => ({ ...output })) }),
+          ...(node.retry === undefined ? {} : { retry: { ...node.retry } }),
+          ...(node.until === undefined ? {} : { until: { ...node.until } }),
+        })),
+        edges: (group.edges ?? []).map(edge => Array.isArray(edge) ? [...edge] : { ...edge }),
+      })),
+    }),
+    nodes: graph.nodes.map(copyNodeCollections),
     edges: graph.edges.map(edge => ({ ...edge })),
+  }
+}
+
+function copyNodeCollections(node: GraphNode): GraphNode {
+  return {
+    ...node,
+    position: { ...node.position },
+    ...(node.tools === undefined ? {} : { tools: [...node.tools] }),
+    ...(node.verify === undefined ? {} : { verify: [...node.verify] }),
+    ...(node.outputs === undefined ? {} : { outputs: node.outputs.map(output => ({ ...output })) }),
+    ...(node.retry === undefined ? {} : { retry: { ...node.retry } }),
+    ...(node.until === undefined ? {} : { until: { ...node.until } }),
   }
 }
 
@@ -53,6 +78,11 @@ export function inspectGraph(graph: GraphData | null): StudioIssue[] {
     if (node.type === 'command' && !node.command?.trim()) {
       issues.push({ level: 'error', node: node.id, message: 'command 节点缺少必填字段 "command"' })
     }
+    for (const [field, types] of NODE_FIELD_TYPES) {
+      if (node[field] !== undefined && !types.includes(node.type)) {
+        issues.push({ level: 'error', node: node.id, message: `"${field}" 不能用于 ${node.type} 节点` })
+      }
+    }
   }
   const ids = new Set(graph.nodes.map(node => node.id))
   for (const edge of graph.edges) {
@@ -61,6 +91,16 @@ export function inspectGraph(graph: GraphData | null): StudioIssue[] {
     }
   }
   return issues
+}
+
+export function referencingNodes(graph: GraphData, name: string): string[] {
+  return graph.nodes
+    .filter(node => [
+      node.command,
+      node.instructions,
+      ...(node.verify ?? []),
+    ].some(text => text !== undefined && findInputPlaceholders(text).includes(name)))
+    .map(node => node.id)
 }
 
 export function sanitizeIdBase(raw: string): string {
@@ -82,37 +122,43 @@ export function makeNode(graph: GraphData, type: NodeType, template?: string, po
 
 export function duplicateGraphNode(graph: GraphData, id: string): GraphNode | null {
   const source = graph.nodes.find(node => node.id === id)
-  if (source === undefined) return null
+  if (source === undefined || source.type === 'foreach' || source.type === 'loop') return null
   return {
-    ...source,
+    ...copyNodeCollections(source),
     id: slugifyNewId(graph.nodes.map(node => node.id), `${source.id}-copy`),
     position: { x: source.position.x + 48, y: source.position.y + 48 },
-    ...(source.tools === undefined ? {} : { tools: [...source.tools] }),
   }
 }
 
 export function changeGraphNodeType(node: GraphNode, type: NodeType): GraphNode {
   const next: GraphNode = { ...node, type, position: { ...node.position } }
+  for (const field of ['template', 'model', 'tools', 'mode', 'command', 'over', 'as', 'maxParallel', 'body', 'max', 'until'] as const) {
+    delete next[field]
+  }
   if (type === 'agent') {
-    delete next.mode
-    delete next.command
+    if (node.template !== undefined) next.template = node.template
+    if (node.model !== undefined) next.model = node.model
+    if (node.tools !== undefined) next.tools = [...node.tools]
   } else if (type === 'skill') {
-    delete next.model
-    delete next.tools
-    delete next.mode
-    delete next.command
+    if (node.template !== undefined) next.template = node.template
   } else if (type === 'gate') {
-    delete next.template
-    delete next.model
-    delete next.tools
-    delete next.command
-    if (next.mode !== 'human' && next.mode !== 'auto') next.mode = 'human'
-  } else {
-    delete next.template
-    delete next.model
-    delete next.tools
-    delete next.mode
-    if (next.command === undefined) next.command = ''
+    next.mode = node.mode === 'auto' ? 'auto' : 'human'
+  } else if (type === 'command') {
+    next.command = node.command ?? ''
+  } else if (type === 'foreach') {
+    if (node.type === 'foreach') {
+      next.over = node.over
+      next.as = node.as
+      next.maxParallel = node.maxParallel
+      next.body = node.body
+    }
+  } else if (node.type === 'loop') {
+    next.max = node.max
+    next.body = node.body
+    next.until = node.until === undefined ? undefined : { ...node.until }
+  }
+  for (const [field, types] of NODE_FIELD_TYPES) {
+    if (!types.includes(type)) delete next[field]
   }
   return next
 }

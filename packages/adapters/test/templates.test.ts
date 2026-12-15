@@ -76,6 +76,14 @@ describe('checkTemplates', () => {
     })
     expect(issues).toEqual([{ node: 'a', template: 'ghost' }])
   })
+  it('reports missing template refs inside groups', () => {
+    const issues = checkTemplates(root, {
+      apiVersion: 'caesarflow/v1', name: 't', targets: ['claude-code'],
+      nodes: [{ id: 'each', type: 'foreach', over: 'items', body: 'body' }], edges: [],
+      groups: [{ id: 'body', nodes: [{ id: 'inner', type: 'agent', template: 'group-ghost' }], edges: [] }],
+    })
+    expect(issues).toEqual([{ node: 'inner', template: 'group-ghost' }])
+  })
   it('passes when all templates resolvable', () => {
     const issues = checkTemplates(root, {
       apiVersion: 'caesarflow/v1', name: 't', targets: ['claude-code'],

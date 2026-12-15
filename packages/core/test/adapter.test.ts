@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as core from '../src/index.js'
+import * as browser from '../src/browser.js'
 import type { CliAdapter, CompiledFile } from '../src/adapter.js'
 import type { Pipeline } from '../src/schema.js'
 
@@ -25,12 +26,23 @@ describe('adapter contract', () => {
 describe('barrel exports', () => {
   it('exposes the public API surface', () => {
     for (const name of [
-      'TARGETS', 'NODE_TYPES', 'ID_PATTERN', 'pipelineSchema',
+      'TARGETS', 'NODE_TYPES', 'CONTROL_NODE_TYPES', 'ID_PATTERN', 'NODE_FIELD_TYPES', 'pipelineSchema',
       'validateGraph', 'findCycle', 'loadPipeline',
       'sessionEventSchema', 'applyEvent', 'emptyRun', 'parseSessionFile',
-      'CLI_IDS',
+      'CLI_IDS', 'findInputPlaceholders', 'hasMalformedInputPlaceholder',
+      'compilePipelineIR', 'canonicalJson',
     ]) {
       expect(core, `missing export: ${name}`).toHaveProperty(name)
     }
+  })
+
+  // 浏览器入口与主 barrel 的导出面必须保持一致
+  it('exposes the placeholder helpers from the browser barrel too', () => {
+    for (const name of [
+      'pipelineSchema', 'validateGraph', 'findInputPlaceholders', 'hasMalformedInputPlaceholder',
+    ]) {
+      expect(browser, `missing export: ${name}`).toHaveProperty(name)
+    }
+    expect(browser).not.toHaveProperty('compilePipelineIR')
   })
 })

@@ -20,7 +20,7 @@ import { existsSync } from 'node:fs'
 import type { CliAdapter, CompiledFile, DetectResult } from '@recastflow/core'
 import type { Pipeline, PipelineNode } from '@recastflow/core'
 import { BUILTIN_AGENT_TEMPLATES, resolveSkillContent } from './templates.js'
-import { assertSafeSegment, delegateBody, detectDetails, entryCommand, flowSection, renderFrontmatter, which } from './shared.js'
+import { assertSafeSegment, delegateBody, detectDetails, entryCommand, flowSection, pipelineScopes, renderFrontmatter, taskSection, which } from './shared.js'
 
 /** 非内置模板 agent 的 spawn 工具提示：opencode 的 spawn 工具名为 task。 */
 const SPAWN_TOOL_HINT = 'Ensure the "task" tool is available to this wrapper.'
@@ -33,13 +33,14 @@ const SPAWN_TOOL_HINT = 'Ensure the "task" tool is available to this wrapper.'
  * frontmatter 回退链（description：模板 description → template 名 → 节点 id，
  * 绝不渲染 "undefined"）、Flow 段共用 shared.flowSection。差异仅在 frontmatter
  * 字段集：opencode 用 mode: subagent 标记子代理，无 tools/model 白名单（语义
- * 不同，见文件头注记）。
+ * 不同，见文件头注记）。节点声明了 instructions 时，{@link taskSection} 的
+ * `## Task` 段插在模板正文（或 spawn 工具提示）与 `## Flow` 之间。
  */
 function agentFile(p: Pipeline, n: PipelineNode & { type: 'agent' }): CompiledFile {
   const builtin = n.template ? BUILTIN_AGENT_TEMPLATES[n.template] : undefined
   const body = builtin
-    ? `${builtin.prompt}\n\n## Flow\n${flowSection(p, n)}`
-    : delegateBody(n.template, n.id, flowSection(p, n), SPAWN_TOOL_HINT)
+    ? `${builtin.prompt}\n\n${taskSection(n)}## Flow\n${flowSection(p, n)}`
+    : delegateBody(n.template, n.id, flowSection(p, n), SPAWN_TOOL_HINT, taskSection(n))
   const fm = renderFrontmatter({
     name: n.id,
     description: builtin?.description ?? n.template ?? n.id,
@@ -63,7 +64,7 @@ function skillFile(p: Pipeline, n: PipelineNode & { type: 'skill' }, projectRoot
   const resolved = n.template ? resolveSkillContent(n.template, projectRoot) : undefined
   const fm = renderFrontmatter({ name: n.id, description: resolved?.description ?? n.template ?? n.id })
   const body = resolved?.body ?? `Reference the project skill "${n.template ?? n.id}".`
-  return { path: `.opencode/skills/${dirName}/SKILL.md`, content: `${fm}\n${body}\n\n## Flow\n${flowSection(p, n)}\n` }
+  return { path: `.opencode/skills/${dirName}/SKILL.md`, content: `${fm}\n${body}\n\n${taskSection(n)}## Flow\n${flowSection(p, n)}\n` }
 }
 
 /**
@@ -251,7 +252,7 @@ export const opencodeAdapter: CliAdapter = {
   target: 'opencode',
   capabilities: {
     displayName: 'opencode',
-    nodeTypes: ['agent', 'skill', 'gate', 'command'],
+    nodeTypes: ['agent', 'skill', 'gate', 'command', 'foreach', 'loop'],
     edgeConditions: ['always', 'on-success', 'on-failure'],
     observe: true,
   },
@@ -262,9 +263,11 @@ export const opencodeAdapter: CliAdapter = {
   },
   compile(pipeline: Pipeline, projectRoot: string): CompiledFile[] {
     const files: CompiledFile[] = []
-    for (const n of pipeline.nodes) {
-      if (isAgent(n)) files.push(agentFile(pipeline, n))
-      if (isSkill(n)) files.push(skillFile(pipeline, n, projectRoot))
+    for (const scope of pipelineScopes(pipeline)) {
+      for (const n of scope.nodes) {
+        if (isAgent(n)) files.push(agentFile(scope, n))
+        if (isSkill(n)) files.push(skillFile(scope, n, projectRoot))
+      }
     }
     files.push({ path: `.opencode/commands/pipeline-${pipeline.name}.md`, content: entryCommand(pipeline) })
     files.push(...observerArtifacts())

@@ -4,7 +4,7 @@
  * vitest 单测覆盖，组件层保持薄。
  *
  * 约定：
- * - PipelineNode 的可选字段（template/model/tools/mode/command）在
+ * - PipelineNode 的可选字段（包括运行时字段）在
  *   graphToPipeline 中按"有值才产出键"构造——schema .strict() 拒绝未知键，
  *   undefined 值的字段绝不能出现在产物对象里。
  * - apiVersion 是 schema 的字面量常量（core 未导出常量），graphToPipeline
@@ -14,7 +14,19 @@
  *   的持久化坐标（localStorage），缺省按网格布局（每行 4 个，间距
  *   220×140，从 (80, 80) 起）。
  */
-import type { EdgeCondition, NodeType, Pipeline, PipelineEdge, PipelineNode, Target } from '@recastflow/core'
+import type {
+  EdgeCondition,
+  NodeOutput,
+  NodeRetry,
+  NodeType,
+  Pipeline,
+  PipelineEdge,
+  PipelineEnv,
+  PipelineInput,
+  PipelineGroup,
+  PipelineNode,
+  Target,
+} from '@recastflow/core'
 import { stringify as yamlStringify } from 'yaml'
 
 /** DSL 的 apiVersion 字面量（schema z.literal 的运行期对应物）。 */
@@ -29,6 +41,19 @@ export type GraphNode = {
   tools?: string[]
   mode?: 'human' | 'auto'
   command?: string
+  instructions?: string
+  verify?: string[]
+  outputs?: NodeOutput[]
+  retry?: NodeRetry
+  timeoutMs?: number
+  continueOnError?: boolean
+  provider?: string
+  over?: string
+  as?: string
+  maxParallel?: number
+  body?: string
+  max?: number
+  until?: { node: string; verify: 'pass' }
   position: { x: number; y: number }
 }
 
@@ -44,6 +69,11 @@ export type GraphData = {
   name: string
   description?: string
   targets: Target[]
+  inputs?: PipelineInput[]
+  env?: PipelineEnv[]
+  verify?: string[]
+  maxParallel?: number
+  groups?: PipelineGroup[]
   nodes: GraphNode[]
   edges: GraphEdge[]
 }
@@ -55,6 +85,10 @@ const GRID_GAP_Y = 140
 const GRID_ORIGIN_X = 80
 const GRID_ORIGIN_Y = 80
 
+function copyPipelineEdge(edge: PipelineEdge): PipelineEdge {
+  return Array.isArray(edge) ? [edge[0], edge[1]] : { ...edge }
+}
+
 /**
  * Pipeline → GraphData：节点保留全量 DSL 字段并附加画布坐标——优先取
  * positions[node.id]（localStorage 持久化），缺省按声明顺序网格布局。
@@ -64,11 +98,33 @@ export function yamlToGraph(pipeline: Pipeline, positions?: Record<string, { x: 
     name: pipeline.name,
     ...(pipeline.description === undefined ? {} : { description: pipeline.description }),
     targets: [...pipeline.targets],
+    ...(pipeline.inputs === undefined ? {} : { inputs: pipeline.inputs.map(input => ({ ...input })) }),
+    ...(pipeline.env === undefined ? {} : { env: pipeline.env.map(item => ({ ...item })) }),
+    ...(pipeline.verify === undefined ? {} : { verify: [...pipeline.verify] }),
+    ...(pipeline.maxParallel === undefined ? {} : { maxParallel: pipeline.maxParallel }),
+    ...(pipeline.groups === undefined ? {} : {
+      groups: pipeline.groups.map(group => ({
+        ...group,
+        nodes: group.nodes.map(node => ({
+          ...node,
+          ...(node.tools === undefined ? {} : { tools: [...node.tools] }),
+          ...(node.verify === undefined ? {} : { verify: [...node.verify] }),
+          ...(node.outputs === undefined ? {} : { outputs: node.outputs.map(output => ({ ...output })) }),
+          ...(node.retry === undefined ? {} : { retry: { ...node.retry } }),
+          ...(node.until === undefined ? {} : { until: { ...node.until } }),
+        })),
+        ...(group.edges === undefined ? {} : { edges: group.edges.map(copyPipelineEdge) }),
+      })),
+    }),
     nodes: pipeline.nodes.map((node, i) => {
       const saved = positions?.[node.id]
       return {
         ...node,
         ...(node.tools === undefined ? {} : { tools: [...node.tools] }),
+        ...(node.verify === undefined ? {} : { verify: [...node.verify] }),
+        ...(node.outputs === undefined ? {} : { outputs: node.outputs.map(output => ({ ...output })) }),
+        ...(node.retry === undefined ? {} : { retry: { ...node.retry } }),
+        ...(node.until === undefined ? {} : { until: { ...node.until } }),
         position: saved !== undefined
           ? { x: saved.x, y: saved.y }
           : {
@@ -100,6 +156,24 @@ export function graphToPipeline(data: GraphData): Pipeline {
     name: data.name,
     ...(data.description === undefined ? {} : { description: data.description }),
     targets: [...data.targets],
+    ...(data.inputs === undefined ? {} : { inputs: data.inputs.map(input => ({ ...input })) }),
+    ...(data.env === undefined ? {} : { env: data.env.map(item => ({ ...item })) }),
+    ...(data.verify === undefined ? {} : { verify: [...data.verify] }),
+    ...(data.maxParallel === undefined ? {} : { maxParallel: data.maxParallel }),
+    ...(data.groups === undefined ? {} : {
+      groups: data.groups.map(group => ({
+        ...group,
+        nodes: group.nodes.map(node => ({
+          ...node,
+          ...(node.tools === undefined ? {} : { tools: [...node.tools] }),
+          ...(node.verify === undefined ? {} : { verify: [...node.verify] }),
+          ...(node.outputs === undefined ? {} : { outputs: node.outputs.map(output => ({ ...output })) }),
+          ...(node.retry === undefined ? {} : { retry: { ...node.retry } }),
+          ...(node.until === undefined ? {} : { until: { ...node.until } }),
+        })),
+        ...(group.edges === undefined ? {} : { edges: group.edges.map(copyPipelineEdge) }),
+      })),
+    }),
     nodes: data.nodes.map((node): PipelineNode => {
       const out: PipelineNode = { id: node.id, type: node.type }
       if (node.template !== undefined) out.template = node.template
@@ -107,6 +181,19 @@ export function graphToPipeline(data: GraphData): Pipeline {
       if (node.tools !== undefined) out.tools = [...node.tools]
       if (node.mode !== undefined) out.mode = node.mode
       if (node.command !== undefined) out.command = node.command
+      if (node.instructions !== undefined) out.instructions = node.instructions
+      if (node.verify !== undefined) out.verify = [...node.verify]
+      if (node.outputs !== undefined) out.outputs = node.outputs.map(output => ({ ...output }))
+      if (node.retry !== undefined) out.retry = { ...node.retry }
+      if (node.timeoutMs !== undefined) out.timeoutMs = node.timeoutMs
+      if (node.continueOnError !== undefined) out.continueOnError = node.continueOnError
+      if (node.provider !== undefined) out.provider = node.provider
+      if (node.over !== undefined) out.over = node.over
+      if (node.as !== undefined) out.as = node.as
+      if (node.maxParallel !== undefined) out.maxParallel = node.maxParallel
+      if (node.body !== undefined) out.body = node.body
+      if (node.max !== undefined) out.max = node.max
+      if (node.until !== undefined) out.until = { ...node.until }
       return out
     }),
     edges: data.edges.map((edge): PipelineEdge => {

@@ -73,13 +73,15 @@ recastflow ui
 
 ### 6. 流程编排：把「这次跑通」改成「下次可跑」
 
-在 **步骤、画布、YAML 或分栏**里检查草稿。以结账为例：先分析现有逻辑，再补回归用例，运行测试，通过后进入人工评审。按需改节点参数和分支条件；人工确认由宿主 CLI 按指令发起。[流水线 YAML 说明](docs/reference.md#pipeline-dslcaesarflowv1)
+在 **步骤、画布、YAML 或分栏**里检查草稿。以结账为例：先分析现有逻辑，再补回归用例，运行测试，通过后进入人工评审。按需改节点参数和分支条件；还可以用 `foreach` / `loop` 引用一层 group 表达批量和重复步骤。画布可以编辑从 YAML 载入的顶层控制节点，但新建控制节点以及新建或编辑 group 内部步骤仍需使用 YAML。输入和普通节点的验收、重试、超时等设置可在属性面板编辑；环境变量、流水线级验收和顶层并发数仍需使用 YAML。人工确认由宿主 CLI 按指令发起。[流水线 YAML 说明](docs/reference.md#pipeline-dslcaesarflowv1)
 
 ![流程编辑器：画布与 YAML 并排，展示检查、实现、验证和人工评审](docs/images/workflow-studio.png)
 
 ### 7. 部署预览：先看会写哪些文件
 
 在编辑器里打开 **预览部署**，选择目标 CLI 并生成 diff，逐个检查要新建或更新的原生配置。确认后再写入。重新打开目标 CLI，运行部署面板提示的 `/pipeline-…` 命令即可复用。[部署与回滚](docs/reference.md#deploy)
+
+提交或部署前，也可以先在终端查看规范化后的执行计划：`recastflow run pipelines/example.cf.yaml --plan`。加 `--json` 可供脚本读取。当前 `run` 只提供计划预览，不会执行任务；实际流程仍由部署后的宿主 CLI 按生成指令完成。[运行计划说明](docs/reference.md#查看运行计划)
 
 ![部署预览：OpenCode 目标、新建文件统计和将写入的 Agent 与命令差异](docs/images/deploy-preview.png)
 
