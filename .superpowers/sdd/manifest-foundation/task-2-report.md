@@ -40,6 +40,13 @@ Result: exit code 1; 1 failed and 12 skipped. The assertion received `[]` instea
 - Warning aggregation coverage: `pnpm --filter @recastflow/compiler exec vitest run test/project.test.ts -t "aggregates warnings in source order"` passed 1/1, proving YAML then TypeScript warnings follow sorted source order.
 - Full-suite harness correction: the first review `pnpm test` run had 974 passes and one compatibility-test failure because the child test resolved `dist/index.js` from root `process.cwd()`. The test now resolves the built compiler relative to `import.meta.url`; the final full suite passed 975/975.
 
+### Review Fix Round 2 Red/Green Evidence
+
+- Ordinary ESM RED: after adding an explicit temp `package.json` with `{ "type": "module" }` and a `.pipeline.ts` containing only one typed `export default`, `pnpm --filter @recastflow/compiler build` followed by `pnpm --filter @recastflow/compiler exec vitest run test/node-compat.test.ts` exited 1. The valid ESM source returned `INVALID_EXPORT` because the loader treated every one-key namespace as a CommonJS wrapper.
+- Hostile ESM RED: the same run exited 1 for a default-exported proxy whose `getOwnPropertyDescriptor` throws. The built plain-Node child terminated with `Error: esm descriptor exploded`, proving namespace/default inspection was outside diagnostic containment.
+- Round 2 GREEN: export normalization now uses precise loader markers: Node's `module.exports` namespace marker or tsx's nested `__esModule` marker. A normal one-default ESM namespace uses its direct default. All namespace/default inspection and validation is inside the post-import `INVALID_PIPELINE` catch, while missing/primitive exports still return `INVALID_EXPORT` and import/transform failures remain `LOAD_FAILED`.
+- `pnpm --filter @recastflow/compiler exec vitest run test/node-compat.test.ts` then passed 3/3: plain TypeScript in a CommonJS-default project, single-default ESM in an explicit module package, and hostile ESM inspection containment.
+
 ## Implementation
 
 - Added publishable Node-only ESM package `@recastflow/compiler` at version `1.1.0`, Node `>=22.16.0`, with the standard build/test/prepack metadata and `@recastflow/core: workspace:*` dependency.
@@ -54,6 +61,7 @@ Result: exit code 1; 1 failed and 12 skipped. The assertion received `[]` instea
 - Converted project discovery read failures into `READ_FAILED` results while retaining absent-directory empty success.
 - Contained hostile export property access as `INVALID_PIPELINE` and preserved project-wide diagnostic aggregation.
 - Replaced locale-sensitive ordering with normalized code-unit ordering for sources and diagnostics.
+- Normalized ordinary ESM and tsx CommonJS namespaces without export-count heuristics, and contained every post-import inspection failure as a diagnostic.
 
 ## Exact Files
 
@@ -100,6 +108,14 @@ Result: exit code 1; 1 failed and 12 skipped. The assertion received `[]` instea
 - Review fix `pnpm test`
   Result: exit code 0; build completed and 76 test files passed with 975 tests passed.
 - Review fix snapshot cleanup restored the same three known line-ending-only snapshot changes before commit.
+- Review fix round 2 `pnpm --filter @recastflow/compiler test`
+  Result: exit code 0; 3 test files passed; 26 tests passed.
+- Review fix round 2 exact Node 22.16 check:
+  `npx -y node@22.16.0 ../../node_modules/vitest/vitest.mjs run test/node-compat.test.ts`
+  Result: exit code 0; 1 test file passed; all 3 plain-Node compatibility tests passed.
+- Review fix round 2 `pnpm test`
+  Result: exit code 0; build completed and 76 test files passed with 977 tests passed.
+- Review fix round 2 snapshot cleanup restored the same three known line-ending-only snapshot changes before commit.
 
 ## Commit
 
@@ -110,6 +126,10 @@ Commit message: `feat(compiler): compile project pipeline sources`
 Review fix commit: `a8fbe74e72ed96cb9b3ba015b65222dbe66359b1`
 
 Commit message: `fix(compiler): load TypeScript sources portably`
+
+Review fix round 2 commit: `41955dacdb33b2e21dc2ab541a0266d152e87423`
+
+Commit message: `fix(compiler): normalize ESM pipeline exports`
 
 The implementation commit contains only the eight required compiler production/test/package files and `pnpm-lock.yaml`.
 
@@ -129,7 +149,9 @@ The implementation commit contains only the eight required compiler production/t
 - Confirmed tsx's fresh namespace behavior plus the unique URL query preserves repeated explicit-load cache busting.
 - Confirmed discovery IO errors, hostile exports, and ordinary source failures all return discriminated diagnostics rather than rejecting project compilation.
 - Confirmed source, diagnostic, and warning order is independent of host locale.
+- Confirmed a one-key ordinary ESM namespace is not confused with a CommonJS bridge, on current Node and exact Node 22.16.
+- Confirmed hostile namespace/default descriptor access resolves to `INVALID_PIPELINE` rather than rejecting `loadPipelineSource`.
 
 ## Concerns
 
-- None blocking. The final full suite emits existing Vue Flow container-size stderr warnings and a Vite chunk-size warning, but all 975 tests and the build passed.
+- None blocking. The final round-2 full suite emits existing Vue Flow container-size stderr warnings and a Vite chunk-size warning, but all 977 tests and the build passed.
