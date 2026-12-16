@@ -1,0 +1,13 @@
+{
+  "name": "@recastflow/compiler",
+  "version": "1.1.0",
+  "license": "MIT",
+  "engines": { "node": ">=22.16.0" },
+  "files": ["dist", "LICENSE", "THIRD_PARTY_NOTICES.md"],
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": { "build": "tsc", "test": "vitest run", "prepack": "node ../../scripts/stage-npm-pack.mjs" },
+  "dependencies": { "@recastflow/core": "workspace:*" },
+  "devDependencies": { "vitest": "^2.1.0" }
+}
