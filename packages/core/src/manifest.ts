@@ -24,9 +24,22 @@ function manifestBody(pipeline: Pipeline, ir: PipelineIR): Omit<PipelineManifest
   return { manifestVersion: PIPELINE_MANIFEST_VERSION, pipeline, ir }
 }
 
+function formatSchemaIssue(path: PropertyKey[], message: string): string {
+  return `${path.join('.') || '(root)'}: ${message}`
+}
+
 export function compilePipelineManifest(pipeline: Pipeline): PipelineManifest {
-  const ir = compilePipelineIR(pipeline)
-  const body = manifestBody(pipeline, ir)
+  const parsed = pipelineSchema.safeParse(pipeline)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!
+    throw new Error(`pipeline schema validation failed: ${formatSchemaIssue(issue.path, issue.message)}`)
+  }
+  const graphErrors = validateGraph(parsed.data).filter(issue => issue.level === 'error')
+  if (graphErrors.length > 0) {
+    throw new Error(`pipeline graph validation failed: ${graphErrors.map(issue => `[${issue.code}] ${issue.message}`).join('; ')}`)
+  }
+  const ir = compilePipelineIR(parsed.data)
+  const body = manifestBody(parsed.data, ir)
   return { ...body, manifestHash: sha256(body) }
 }
 
@@ -60,8 +73,10 @@ export function loadPipelineManifest(text: string): ManifestLoadResult {
   const parsedPipeline = pipelineSchema.safeParse(raw.pipeline)
   if (!parsedPipeline.success) {
     const issue = parsedPipeline.error.issues[0]
-    const path = issue?.path.join('.') || '(root)'
-    return validationError(`pipeline ${path}: ${issue?.message ?? 'is invalid'}`)
+    return validationError(`pipeline ${issue === undefined ? 'is invalid' : formatSchemaIssue(issue.path, issue.message)}`)
+  }
+  if (canonicalJson(raw.pipeline) !== canonicalJson(parsedPipeline.data)) {
+    return validationError('pipeline is not canonical')
   }
   const graphErrors = validateGraph(parsedPipeline.data).filter(issue => issue.level === 'error')
   if (graphErrors.length > 0) {

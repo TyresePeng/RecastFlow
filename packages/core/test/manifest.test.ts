@@ -56,6 +56,27 @@ describe('pipeline manifest contract', () => {
     expect(manifest.manifestHash).toBe(createHash('sha256').update(canonicalJson(manifestBody)).digest('hex'))
   })
 
+  it('rejects schema-invalid pipeline values during compilation', () => {
+    expect(() => compilePipelineManifest({ ...pipeline, name: 'INVALID' } as Pipeline))
+      .toThrow('pipeline schema validation failed: name:')
+  })
+
+  it('rejects graph-invalid pipeline values during compilation', () => {
+    const cyclic = {
+      ...pipeline,
+      edges: [...pipeline.edges, ['publish', 'prepare']],
+    } as Pipeline
+    expect(() => compilePipelineManifest(cyclic)).toThrow('pipeline graph validation failed: [CYCLE]')
+  })
+
+  it('stores the schema-validated pipeline value', () => {
+    const withoutEdges = { ...pipeline } as Partial<Pipeline>
+    delete withoutEdges.edges
+    const manifest = compilePipelineManifest(withoutEdges as Pipeline)
+    expect(manifest.pipeline.edges).toEqual([])
+    expect(manifest.pipeline).not.toBe(withoutEdges)
+  })
+
   it('compiles and formats byte-identically with one final newline', () => {
     const first = formatPipelineManifest(compilePipelineManifest(pipeline))
     const second = formatPipelineManifest(compilePipelineManifest(structuredClone(pipeline)))
@@ -63,6 +84,7 @@ describe('pipeline manifest contract', () => {
     expect(first.endsWith('\n')).toBe(true)
     expect(first.endsWith('\n\n')).toBe(false)
     expect(first).toBe(`${JSON.stringify(JSON.parse(first), null, 2)}\n`)
+    expect(Object.keys(JSON.parse(first))).toEqual(['ir', 'manifestHash', 'manifestVersion', 'pipeline'])
   })
 
   it('loads a formatted manifest', () => {
@@ -78,6 +100,32 @@ describe('pipeline manifest contract', () => {
   it('rejects a mutated pipeline while retaining hashes', () => {
     const result = loadPipelineManifest(rewriteManifest(value => { value.pipeline.description = 'tampered' }))
     expect(result).toEqual({ ok: false, error: 'manifest validation failed: invalid manifestHash' })
+  })
+
+  it('rejects removing defaulted top-level edges while retaining hashes', () => {
+    const singleNode = { ...pipeline, nodes: [pipeline.nodes[0]], edges: [] }
+    const value = JSON.parse(formatPipelineManifest(compilePipelineManifest(singleNode)))
+    delete value.pipeline.edges
+    expect(loadPipelineManifest(JSON.stringify(value))).toEqual({
+      ok: false,
+      error: 'manifest validation failed: pipeline is not canonical',
+    })
+  })
+
+  it('rejects removing defaulted group edges while retaining hashes', () => {
+    const grouped: Pipeline = {
+      ...pipeline,
+      nodes: [{ id: 'iterate', type: 'foreach', over: 'items', body: 'one-item' }],
+      inputs: [{ name: 'items', type: 'list', required: true }],
+      edges: [],
+      groups: [{ id: 'one-item', nodes: [{ id: 'process', type: 'agent' }], edges: [] }],
+    }
+    const value = JSON.parse(formatPipelineManifest(compilePipelineManifest(grouped)))
+    delete value.pipeline.groups[0].edges
+    expect(loadPipelineManifest(JSON.stringify(value))).toEqual({
+      ok: false,
+      error: 'manifest validation failed: pipeline is not canonical',
+    })
   })
 
   it('rejects mutated serialized IR while retaining hashes', () => {
