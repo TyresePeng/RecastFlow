@@ -8,6 +8,6 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": { "build": "tsc", "test": "vitest run", "prepack": "node ../../scripts/stage-npm-pack.mjs" },
-  "dependencies": { "@recastflow/core": "workspace:*" },
+  "dependencies": { "@recastflow/core": "workspace:*", "tsx": "^4.23.16" },
   "devDependencies": { "vitest": "^2.1.0" }
 }

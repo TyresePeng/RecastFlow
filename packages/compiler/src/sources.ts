@@ -1,6 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { tsImport } from 'tsx/esm/api'
 import {
   compilePipelineManifest,
   loadPipeline,
@@ -26,6 +27,10 @@ export type SourceLoadResult =
 
 let importSequence = 0
 
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -39,23 +44,29 @@ async function loadTypeScript(source: Extract<PipelineSource, { kind: 'typescrip
   try {
     const url = pathToFileURL(resolve(source.file))
     url.searchParams.set('recastflowCompile', `${Date.now()}-${importSequence++}`)
-    module = await import(url.href) as Record<string, unknown>
+    module = await tsImport(url.href, import.meta.url) as Record<string, unknown>
   } catch (error) {
     return failure(source, 'LOAD_FAILED', `Failed to load ${source.file}: ${errorMessage(error)}`)
   }
 
-  if (!Object.hasOwn(module, 'default') || module.default === null || typeof module.default !== 'object' || Array.isArray(module.default)) {
+  const cjsDefault = module.default
+  const commonJsWrapper = Object.hasOwn(module, 'module.exports') || Object.keys(module).length === 1
+  const hasDefault = commonJsWrapper
+    && typeof cjsDefault === 'object'
+    && cjsDefault !== null
+    && Object.hasOwn(cjsDefault, 'default')
+  const exported = hasDefault
+    ? (cjsDefault as Record<string, unknown>).default
+    : cjsDefault
+  if ((!commonJsWrapper && !Object.hasOwn(module, 'default')) || (commonJsWrapper && !hasDefault)
+    || exported === null || typeof exported !== 'object' || Array.isArray(exported)) {
     return failure(source, 'INVALID_EXPORT', `TypeScript source ${source.file} must default export a pipeline object`)
   }
-  if (!pipelineSchema.safeParse(module.default).success) {
-    try {
-      compilePipelineManifest(module.default as never)
-    } catch (error) {
-      return failure(source, 'INVALID_PIPELINE', errorMessage(error))
-    }
-  }
   try {
-    const parsed = pipelineSchema.parse(module.default)
+    if (!pipelineSchema.safeParse(exported).success) {
+      compilePipelineManifest(exported as never)
+    }
+    const parsed = pipelineSchema.parse(exported)
     return {
       ok: true,
       source,
@@ -111,6 +122,6 @@ export async function discoverPipelineSources(projectRoot: string): Promise<Pipe
     .sort((left, right) => {
       const leftPath = relative(projectRoot, left.file).split(sep).join('/')
       const rightPath = relative(projectRoot, right.file).split(sep).join('/')
-      return leftPath.localeCompare(rightPath)
+      return compareCodeUnits(leftPath, rightPath)
     })
 }

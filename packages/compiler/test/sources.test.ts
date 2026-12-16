@@ -137,6 +137,26 @@ describe('loadPipelineSource', () => {
     if (!result.ok) expect(result.diagnostics[0]!.message).not.toContain('\n    at ')
   })
 
+  it('returns INVALID_PIPELINE when export property access throws', async () => {
+    const file = await put('pipelines/proxy.pipeline.ts', `
+      export default new Proxy({}, {
+        get() { throw new Error('export access exploded') },
+        ownKeys() { return ['apiVersion'] },
+        getOwnPropertyDescriptor() { return { enumerable: true, configurable: true } },
+      })
+    `)
+
+    await expect(loadPipelineSource({ kind: 'typescript', file })).resolves.toEqual({
+      ok: false,
+      source: { kind: 'typescript', file },
+      diagnostics: [{
+        source: file,
+        code: 'INVALID_PIPELINE',
+        message: expect.stringContaining('export access exploded'),
+      }],
+    })
+  })
+
   it('reports a missing YAML file as READ_FAILED', async () => {
     const file = join(root, 'pipelines', 'missing.cf.yaml')
     const result = await loadPipelineSource({ kind: 'yaml', file })
@@ -172,6 +192,19 @@ describe('discoverPipelineSources', () => {
     expect(await discoverPipelineSources(root)).toEqual([
       { kind: 'yaml', file: join(root, 'pipelines', 'a.cf.yaml') },
       { kind: 'typescript', file: join(root, 'pipelines', 'z.pipeline.ts') },
+    ])
+  })
+
+  it('sorts punctuation and case by normalized code units', async () => {
+    for (const name of ['a.pipeline.ts', 'B.pipeline.ts', '_a.pipeline.ts', '-a.pipeline.ts']) {
+      await put(`pipelines/${name}`, tsSource(pipeline('ordered')))
+    }
+
+    expect((await discoverPipelineSources(root)).map(source => source.file)).toEqual([
+      join(root, 'pipelines', '-a.pipeline.ts'),
+      join(root, 'pipelines', 'B.pipeline.ts'),
+      join(root, 'pipelines', '_a.pipeline.ts'),
+      join(root, 'pipelines', 'a.pipeline.ts'),
     ])
   })
 

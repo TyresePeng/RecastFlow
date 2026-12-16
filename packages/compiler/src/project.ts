@@ -1,10 +1,15 @@
 import type { PipelineManifest, ValidationIssue } from '@recastflow/core'
+import { join, resolve } from 'node:path'
 import {
   discoverPipelineSources,
   loadPipelineSource,
   type PipelineSource,
   type SourceDiagnostic,
 } from './sources.js'
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
 
 export type ProjectCompileResult =
   | {
@@ -16,7 +21,18 @@ export type ProjectCompileResult =
   | { ok: false; projectRoot: string; diagnostics: SourceDiagnostic[] }
 
 export async function compileProjectPipelines(projectRoot: string): Promise<ProjectCompileResult> {
-  const sources = await discoverPipelineSources(projectRoot)
+  let sources: PipelineSource[]
+  try {
+    sources = await discoverPipelineSources(projectRoot)
+  } catch (error) {
+    const directory = join(resolve(projectRoot), 'pipelines')
+    const message = error instanceof Error ? error.message : String(error)
+    return {
+      ok: false,
+      projectRoot,
+      diagnostics: [{ source: directory, code: 'READ_FAILED', message: `Failed to read ${directory}: ${message}` }],
+    }
+  }
   const results = await Promise.all(sources.map(loadPipelineSource))
   const diagnostics = results.flatMap(result => result.ok ? [] : result.diagnostics)
   const successful = results.filter(result => result.ok)
@@ -36,7 +52,7 @@ export async function compileProjectPipelines(projectRoot: string): Promise<Proj
   }
 
   if (diagnostics.length > 0) {
-    diagnostics.sort((left, right) => left.source.localeCompare(right.source))
+    diagnostics.sort((left, right) => compareCodeUnits(left.source, right.source))
     return { ok: false, projectRoot, diagnostics }
   }
   return {
