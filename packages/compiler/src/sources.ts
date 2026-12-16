@@ -49,20 +49,27 @@ async function loadTypeScript(source: Extract<PipelineSource, { kind: 'typescrip
     return failure(source, 'LOAD_FAILED', `Failed to load ${source.file}: ${errorMessage(error)}`)
   }
 
-  const cjsDefault = module.default
-  const commonJsWrapper = Object.hasOwn(module, 'module.exports') || Object.keys(module).length === 1
-  const hasDefault = commonJsWrapper
-    && typeof cjsDefault === 'object'
-    && cjsDefault !== null
-    && Object.hasOwn(cjsDefault, 'default')
-  const exported = hasDefault
-    ? (cjsDefault as Record<string, unknown>).default
-    : cjsDefault
-  if ((!commonJsWrapper && !Object.hasOwn(module, 'default')) || (commonJsWrapper && !hasDefault)
-    || exported === null || typeof exported !== 'object' || Array.isArray(exported)) {
-    return failure(source, 'INVALID_EXPORT', `TypeScript source ${source.file} must default export a pipeline object`)
-  }
   try {
+    if (!Object.hasOwn(module, 'default')) {
+      return failure(source, 'INVALID_EXPORT', `TypeScript source ${source.file} must default export a pipeline object`)
+    }
+    const namespaceDefault = module.default
+    const nodeCommonJsNamespace = Object.hasOwn(module, 'module.exports')
+    const tsxCommonJsNamespace = namespaceDefault !== null
+      && typeof namespaceDefault === 'object'
+      && Object.hasOwn(namespaceDefault, '__esModule')
+      && (namespaceDefault as Record<string, unknown>).__esModule === true
+    const commonJsWrapper = nodeCommonJsNamespace || tsxCommonJsNamespace
+    if (commonJsWrapper && (namespaceDefault === null || typeof namespaceDefault !== 'object'
+      || !Object.hasOwn(namespaceDefault, 'default'))) {
+      return failure(source, 'INVALID_EXPORT', `TypeScript source ${source.file} must default export a pipeline object`)
+    }
+    const exported = commonJsWrapper
+      ? (namespaceDefault as Record<string, unknown>).default
+      : namespaceDefault
+    if (exported === null || typeof exported !== 'object' || Array.isArray(exported)) {
+      return failure(source, 'INVALID_EXPORT', `TypeScript source ${source.file} must default export a pipeline object`)
+    }
     if (!pipelineSchema.safeParse(exported).success) {
       compilePipelineManifest(exported as never)
     }
