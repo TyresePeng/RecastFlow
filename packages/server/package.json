@@ -20,6 +20,7 @@
   "dependencies": {
     "@recastflow/adapters": "workspace:*",
     "@recastflow/core": "workspace:*",
+    "@recastflow/runtime": "workspace:*",
     "@fastify/static": "^11.0.0",
     "chokidar": "^4.0.3",
     "fastify": "^5.12.8",

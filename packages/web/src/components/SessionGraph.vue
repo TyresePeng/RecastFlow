@@ -1,22 +1,21 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, watch } from 'vue'
-import { VueFlow, useVueFlow, type Node, type NodeMouseEvent } from '@vue-flow/core'
+import { VueFlow, useVueFlow, type Node } from '@vue-flow/core'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import type { NodeState } from '@recastflow/core'
 import type { GraphData } from '../lib/graph'
-import { dagLayout } from './studio/studioUtils'
+import { layoutNodes } from '../lib/graph-layout'
 import FlowNode from './FlowNode.vue'
 
 const props = defineProps<{ graph: GraphData; states: Record<string, NodeState>; open: boolean }>()
-const emit = defineEmits<{ nodeClick: [event: NodeMouseEvent] }>()
 const flow = useVueFlow()
 const spacing = { x: 304, y: 120 }
 const nodes = shallowRef<Node[]>([])
 const edges = computed(() => props.graph.edges.map((edge, i) => ({ id: `session-edge-${i}`, source: edge.from, target: edge.to })))
 
 function arrange(keep: boolean): void {
-  const defaults = dagLayout(props.graph, spacing).nodes
+  const defaults = layoutNodes(props.graph, spacing)
   const positions = new Map<string, { x: number; y: number }>(keep ? defaults.flatMap(node => {
     const current = flow.findNode(node.id)
     return current === undefined ? [] : [[node.id, { ...current.position }] as const]
@@ -24,7 +23,7 @@ function arrange(keep: boolean): void {
   nodes.value = defaults.map(node => {
     const position = positions.get(node.id) ?? { ...node.position }
     if (!positions.has(node.id)) {
-      // Preserve every existing position when a new observation extends the graph.
+      // Preserve local positioning if the component receives a different graph.
       while ([...positions.values()].some(other => Math.abs(other.x - position.x) < 248 && Math.abs(other.y - position.y) < 92)) {
         position.y += spacing.y
       }
@@ -63,7 +62,7 @@ watch(() => props.open, fitOnOpen, { flush: 'post' })
     </div>
     <div class="session-graph-viewport">
       <VueFlow :nodes="nodes" :edges="edges" :nodes-draggable="true" :nodes-connectable="false"
-        :delete-key-code="null" :min-zoom="0.1" @init="fitOnOpen" @nodes-initialized="fitOnOpen" @node-click="emit('nodeClick', $event)">
+        :delete-key-code="null" :min-zoom="0.1" @init="fitOnOpen" @nodes-initialized="fitOnOpen">
         <template #node-cf="nodeProps">
           <FlowNode :data="nodeProps.data" :selected="nodeProps.selected" :status="states[nodeProps.id] ?? 'pending'" />
         </template>

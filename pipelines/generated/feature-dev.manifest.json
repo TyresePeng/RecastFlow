@@ -1,0 +1,189 @@
+{
+  "ir": {
+    "apiVersion": "caesarflow/v1",
+    "env": [],
+    "inputs": [
+      {
+        "default": "main",
+        "description": "本次特性所在的分支",
+        "name": "branch",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "irHash": "cf87341481a452d2114b3bc54cbdf924086a63d924b58cf507a81381e504e3c0",
+    "maxParallel": 1,
+    "name": "feature-dev",
+    "scopes": {},
+    "top": {
+      "edges": [
+        {
+          "from": "specify",
+          "to": "plan",
+          "when": "always"
+        },
+        {
+          "from": "plan",
+          "to": "human-review",
+          "when": "always"
+        },
+        {
+          "from": "human-review",
+          "to": "implement",
+          "when": "always"
+        }
+      ],
+      "nodes": [
+        {
+          "continueOnError": false,
+          "deps": [],
+          "executor": "agent",
+          "id": "specify",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "instructions": "基于 ${input.branch} 分支编写规格说明",
+            "template": "spec-writer",
+            "tools": [
+              "Read",
+              "Glob",
+              "Grep"
+            ]
+          },
+          "verify": []
+        },
+        {
+          "continueOnError": false,
+          "deps": [
+            "specify"
+          ],
+          "executor": "agent",
+          "id": "plan",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "template": "planner"
+          },
+          "verify": []
+        },
+        {
+          "continueOnError": false,
+          "deps": [
+            "plan"
+          ],
+          "executor": "gate",
+          "id": "human-review",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "mode": "human"
+          },
+          "verify": []
+        },
+        {
+          "continueOnError": false,
+          "deps": [
+            "human-review"
+          ],
+          "executor": "agent",
+          "id": "implement",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "instructions": "按已批准的计划在 ${input.branch} 分支上实现",
+            "template": "implementer"
+          },
+          "verify": [
+            "pnpm test"
+          ]
+        }
+      ]
+    },
+    "verify": [
+      "pnpm lint"
+    ]
+  },
+  "manifestHash": "98daeb0fb53d56267a06297112b66e6ec9ab8cbba4b03e0949164b3d855eb4cd",
+  "manifestVersion": "recastflow.pipeline/v1",
+  "pipeline": {
+    "apiVersion": "caesarflow/v1",
+    "description": "标准特性开发流程（spec-kit 式阶段门禁）",
+    "edges": [
+      [
+        "specify",
+        "plan"
+      ],
+      [
+        "plan",
+        "human-review"
+      ],
+      [
+        "human-review",
+        "implement"
+      ]
+    ],
+    "inputs": [
+      {
+        "default": "main",
+        "description": "本次特性所在的分支",
+        "name": "branch"
+      }
+    ],
+    "name": "feature-dev",
+    "nodes": [
+      {
+        "id": "specify",
+        "instructions": "基于 ${input.branch} 分支编写规格说明",
+        "template": "spec-writer",
+        "tools": [
+          "Read",
+          "Glob",
+          "Grep"
+        ],
+        "type": "agent"
+      },
+      {
+        "id": "plan",
+        "template": "planner",
+        "type": "agent"
+      },
+      {
+        "id": "human-review",
+        "mode": "human",
+        "type": "gate"
+      },
+      {
+        "id": "implement",
+        "instructions": "按已批准的计划在 ${input.branch} 分支上实现",
+        "template": "implementer",
+        "type": "agent",
+        "verify": [
+          "pnpm test"
+        ]
+      }
+    ],
+    "targets": [
+      "claude-code",
+      "opencode"
+    ],
+    "verify": [
+      "pnpm lint"
+    ]
+  }
+}

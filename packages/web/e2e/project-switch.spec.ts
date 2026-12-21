@@ -8,6 +8,7 @@
  * 收尾切回主根保证用例顺序无关（smoke 依赖主根 demo 与干净会话列表）。
  */
 import { expect, test } from '@playwright/test'
+import { basename } from 'node:path'
 
 /** globalSetup 注入的环境变量读取；缺失即配置错误，直接报错而非静默走错端口。 */
 function env(name: string): string {
@@ -35,8 +36,9 @@ test('project switcher swaps the pipeline list between registered roots', async 
   expect(mainId).not.toBe('project-b')
 
   // 主根列表：demo 卡片、无 beta
-  await expect(page.getByTestId('pipeline-card')).toHaveCount(1)
-  await expect(page.getByTestId('pipeline-card')).toContainText('demo')
+  const demo = page.getByRole('link', { name: 'demo', exact: true })
+  const beta = page.getByRole('link', { name: 'beta', exact: true })
+  await expect(demo).toBeVisible()
 
   // 切到 project-b → 列表换根：beta 出现、demo 消失
   let finishActivation!: () => void
@@ -55,15 +57,18 @@ test('project switcher swaps the pipeline list between registered roots', async 
   } finally {
     finishActivation()
   }
-  await expect(page.getByTestId('pipeline-card').filter({ hasText: 'beta' })).toHaveCount(1, { timeout: 15_000 })
-  await expect(page.getByTestId('pipeline-card').filter({ hasText: 'demo' })).toHaveCount(0)
-  await expect(switcher).toBeFocused()
+  try {
+    await expect(beta).toBeVisible()
+    await expect(demo).toHaveCount(0)
+    await expect(switcher).toBeFocused()
 
-  // 切回主根：列表还原（同时恢复后续 smoke 依赖的前置状态）
-  await switcher.click()
-  await page.getByRole('option', { name: mainId, exact: true }).click()
-  await expect(page.getByTestId('pipeline-card').filter({ hasText: 'demo' })).toHaveCount(1, { timeout: 15_000 })
-  await expect(page.getByTestId('pipeline-card').filter({ hasText: 'beta' })).toHaveCount(0)
-
-  expect(pageErrors).toEqual([])
+    await switcher.click()
+    await page.getByRole('listbox').getByRole('option', { name: mainId, exact: true }).click()
+    await expect(demo).toBeVisible()
+    await expect(beta).toHaveCount(0)
+    expect(pageErrors).toEqual([])
+  } finally {
+    const rootId = basename(env('CAESARFLOW_E2E_PROJECT'))
+    await page.request.post(`${base}/api/projects/${encodeURIComponent(rootId)}/activate`)
+  }
 })

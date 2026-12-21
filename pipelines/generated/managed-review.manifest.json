@@ -1,0 +1,86 @@
+{
+  "ir": {
+    "apiVersion": "caesarflow/v1",
+    "env": [],
+    "inputs": [],
+    "irHash": "08dad9837b92f46a5531ea30a50089c2091600e1a1697582e1ac91e713ea85f9",
+    "maxParallel": 1,
+    "name": "managed-review",
+    "scopes": {},
+    "top": {
+      "edges": [
+        {
+          "from": "check-node",
+          "to": "review",
+          "when": "always"
+        }
+      ],
+      "nodes": [
+        {
+          "continueOnError": false,
+          "deps": [],
+          "executor": "command",
+          "id": "check-node",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "command": "node --version"
+          },
+          "verify": []
+        },
+        {
+          "continueOnError": false,
+          "deps": [
+            "check-node"
+          ],
+          "executor": "gate",
+          "id": "review",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "mode": "human"
+          },
+          "verify": []
+        }
+      ]
+    },
+    "verify": []
+  },
+  "manifestHash": "e9848514098c29f80e31d1a87d32ad8a4e40f94bce04811fe94d53c4ab7f6d78",
+  "manifestVersion": "recastflow.pipeline/v1",
+  "pipeline": {
+    "apiVersion": "caesarflow/v1",
+    "description": "Check the local Node version, then pause for human review.",
+    "edges": [
+      [
+        "check-node",
+        "review"
+      ]
+    ],
+    "name": "managed-review",
+    "nodes": [
+      {
+        "command": "node --version",
+        "id": "check-node",
+        "type": "command"
+      },
+      {
+        "id": "review",
+        "mode": "human",
+        "type": "gate"
+      }
+    ],
+    "targets": [
+      "claude-code",
+      "opencode"
+    ]
+  }
+}

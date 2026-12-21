@@ -26,6 +26,8 @@ import { formatObserveOutcome, parseObserveTargets, runObserve } from './observe
 import { scanProjectRoots } from './projects.js'
 import { CLI_VERSION } from './version.js'
 import { buildRunPlan, formatRunPlan } from './run.js'
+import { runCompileCommand } from './compile.js'
+import { manageRun, runManagedFile } from './managed-run.js'
 
 const program = new Command()
 
@@ -33,6 +35,16 @@ program
   .name('recastflow')
   .description('Visual pipeline orchestrator for Claude Code & opencode')
   .version(CLI_VERSION)
+
+program
+  .command('compile')
+  .description('Compile project pipeline sources into committed manifests')
+  .argument('[source]', 'path to one .pipeline.ts or .cf.yaml source')
+  .option('--cwd <dir>', 'project root')
+  .option('--check', 'report manifest drift without writing')
+  .action(async (source: string | undefined, options: { cwd?: string; check?: boolean }) => {
+    if (!await runCompileCommand(source, options)) process.exitCode = 1
+  })
 
 // validate 的分支语义（退出码契约，CI 可据此判断）：
 // - 读文件失败       → stderr "cannot read file" + exit 1
@@ -67,16 +79,18 @@ program
 
 program
   .command('run')
-  .description('Inspect a pipeline execution plan')
-  .argument('<file>', 'path to *.cf.yaml')
+  .description('Run a managed manifest or inspect a legacy execution plan')
+  .argument('<file>', 'path to *.manifest.json (or *.cf.yaml for --plan)')
   .option('--plan', 'print the execution plan without running tasks')
   .option('--target <target>', 'target CLI')
   .option('--json', 'print the plan as JSON')
   .option('--cwd <dir>', 'working directory')
-  .action((file: string, opts: { plan?: boolean; target?: string; json?: boolean; cwd?: string }) => {
+  .option('--inputs <json>', 'declared inputs as a JSON object')
+  .option('--state-dir <dir>', 'directory containing runs.sqlite (defaults to project .caesarflow)')
+  .action(async (file: string, opts: { plan?: boolean; target?: string; json?: boolean; cwd?: string; inputs?: string; stateDir?: string }) => {
     if (!opts.plan) {
-      console.error('error: pipeline execution is not available yet; use --plan')
-      process.exit(1)
+      await runManagedFile(file, opts)
+      return
     }
     const cwd = resolve(opts.cwd ?? process.cwd())
     const filePath = resolve(cwd, file)
@@ -103,6 +117,15 @@ program
       process.exit(2)
     }
   })
+
+program.command('runs')
+  .description('Inspect, cancel, approve or retry managed runs')
+  .argument('<action>', 'list | show | events | cancel | approve | reject | retry')
+  .argument('[id]', 'run id')
+  .option('--cwd <dir>', 'project root', process.cwd())
+  .option('--state-dir <dir>', 'directory containing runs.sqlite (defaults to project .caesarflow)')
+  .option('--confirm', 'confirm an interrupted task can be rerun')
+  .action(async (action: string, id: string | undefined, opts: { cwd: string; stateDir?: string; confirm?: boolean }) => manageRun(action, id, opts))
 
 // deploy 的分支语义（退出码契约）：
 // - 读文件失败 → stderr "cannot read file" + exit 1

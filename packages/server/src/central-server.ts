@@ -15,13 +15,8 @@ import {
 } from '@recastflow/core'
 import type {
   CliId,
-  CompiledFile,
-  FileDiff,
   NodeState,
-  Pipeline,
   SessionStatus,
-  Target,
-  ValidationIssue,
 } from '@recastflow/core'
 import {
   ADAPTERS,
@@ -29,19 +24,21 @@ import {
   BUILTIN_PIPELINES,
   BUILTIN_SKILLS,
   executePlans,
+  inspectBootstrap,
   listLocalSkills,
   LOCAL_SKILLS_DIR,
+  MAX_BOOTSTRAP_SKILLS,
   parseGitHubSource,
   parseSkillMarkdown,
-  planDeploy,
   planSkillsDeploy,
   readBootstrapState,
   skillArtifactPath,
   syncOpencodeBootstrap,
+  syncClaudeBootstrap,
   toUserScope,
   writeBootstrapState,
 } from '@recastflow/adapters'
-import type { DeployPlan, GitHubSource } from '@recastflow/adapters'
+import type { GitHubSource } from '@recastflow/adapters'
 import {
   discoverGitHubSkills,
   githubTokenFromEnv,
@@ -49,11 +46,11 @@ import {
   importGitHubSkills,
   MAX_IMPORT_SKILLS,
 } from './github-import.js'
-import { stringify } from 'yaml'
+import { registerManifestCatalog } from './manifest-catalog.js'
+import { registerManagedRuns } from './managed-runs.js'
 import { CentralProjectRegistry, type CentralProject, type ProjectSession } from './central.js'
 import { SERVER_VERSION } from './version.js'
 import { validateSkillDeploySelection } from './skill-deploy-selection.js'
-import { deploymentFingerprint } from './deployment-preview.js'
 import { streamSession } from './session-stream.js'
 
 class HttpError extends Error {
@@ -81,12 +78,6 @@ type SessionSummary = {
   lastEventAt: number | null
 }
 
-type PlanDTO = {
-  target: Target
-  files: CompiledFile[]
-  diffs: FileDiff[]
-  counts: DeployPlan['counts']
-}
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]+$/
 const PROJECT_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -162,9 +153,6 @@ function parseTargets(raw: unknown): string[] | undefined {
   return raw as string[]
 }
 
-function toPlanDTO(plan: DeployPlan): PlanDTO {
-  return { target: plan.target, files: plan.files, diffs: plan.diffs, counts: plan.counts }
-}
 
 /** 列表内容预览：压平空白后截断（表格「内容」列与搜索命中都用它）。 */
 function skillPreview(body: string): string {
@@ -187,19 +175,6 @@ function toSessionSummary(match: ProjectSession): SessionSummary {
     status: deriveSessionStatus(run),
     lastEventAt: sessionLastEventAt(run),
   }
-}
-
-function skeletonYaml(name: string): string {
-  return [
-    'apiVersion: caesarflow/v1',
-    `name: ${name}`,
-    'targets: [claude-code]',
-    'nodes:',
-    '  - id: start',
-    '    type: command',
-    "    command: echo 'replace me'",
-    'edges: []',
-  ].join('\n') + '\n'
 }
 
 function startSse(reply: FastifyReply): import('node:http').ServerResponse {
@@ -395,7 +370,6 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     description: string
     enabled: boolean
     preview: string
-    intensity: 'normal' | 'strict'
     category?: string
     origin?: SkillOrigin
   }
@@ -482,17 +456,6 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
   function importProjectLibraries(): void {
     const deleted = readTombstones()
     for (const project of registry.list()) {
-      const projectPipelineDir = join(project.root, 'pipelines')
-      if (existsSync(projectPipelineDir)) {
-        mkdirSync(join(libraryRoot, 'pipelines'), { recursive: true })
-        for (const file of readdirSync(projectPipelineDir)) {
-          if (!file.endsWith('.cf.yaml')) continue
-          if (deleted.has(file)) continue
-          const source = join(projectPipelineDir, file)
-          const target = join(libraryRoot, 'pipelines', file)
-          if (statSync(source).isFile() && !existsSync(target)) copyFileSync(source, target)
-        }
-      }
       for (const name of listLocalSkills(project.root)) {
         if (deleted.has(name)) continue
         const target = join(libraryRoot, LOCAL_SKILLS_DIR, name, 'SKILL.md')
@@ -513,11 +476,6 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     return readFileSync(file, 'utf8')
   }
 
-  function requirePipeline(name: string): { pipeline: Pipeline; warnings: ValidationIssue[] } {
-    const loaded = loadPipeline(requirePipelineFile(name))
-    if (!loaded.ok) throw new HttpError(422, loaded.error, { status: 'invalid-dsl', error: loaded.error })
-    return { pipeline: loaded.pipeline, warnings: loaded.warnings }
-  }
 
   app.get('/api/health', async () => ({ ok: true as const, pid: process.pid, version: SERVER_VERSION, scope: 'global' as const }))
   app.get('/api/templates', async () => BUILTIN_TEMPLATES)
@@ -553,8 +511,21 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
   app.post<{ Params: { id: string } }>('/api/projects/:id/pause', async (req) => pause(req, true))
   app.post<{ Params: { id: string } }>('/api/projects/:id/resume', async (req) => pause(req, false))
 
-  app.get('/api/pipelines', async () => {
-    importProjectLibraries()
+  registerManifestCatalog(app, req => {
+    const projectId = requestedProjectId(req)
+    if (projectId !== undefined) return [requireProject(projectId)]
+    const projects = registry.list()
+    return projects.length === 1 ? [projects[0]!] : []
+  }, deployRoot)
+  registerManagedRuns(app, req => {
+    const id = requestedProjectId(req)
+    const projects = registry.list()
+    const project = id ? requireProject(id) : projects.length === 1 ? projects[0] : undefined
+    if (!project) throw new HttpError(400, 'select a project')
+    return { root: project.root, stateRoot: join(opts.dataRoot, 'projects', project.id) }
+  })
+
+  app.get('/api/legacy-pipelines', async () => {
     const directory = join(libraryRoot, 'pipelines')
     if (!existsSync(directory)) return []
     const files = readdirSync(directory)
@@ -576,7 +547,7 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     })
   })
 
-  app.get<{ Params: { name: string } }>('/api/pipelines/:name', async (req) => {
+  app.get<{ Params: { name: string } }>('/api/legacy-pipelines/:name', async (req) => {
     guardName(req.params.name)
     const yaml = requirePipelineFile(req.params.name)
     const loaded = loadPipeline(yaml)
@@ -587,124 +558,13 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     }
   })
 
-  app.put<{ Params: { name: string }; Body: unknown }>('/api/pipelines/:name', async (req) => {
-    guardName(req.params.name)
-    const body = (req.body ?? {}) as { yaml?: unknown; baseRevision?: unknown }
-    if (typeof body.yaml !== 'string') throw new HttpError(400, 'body must include a string "yaml" field')
-    if (body.baseRevision !== undefined && typeof body.baseRevision !== 'string') {
-      throw new HttpError(400, 'baseRevision must be a string')
-    }
-    const file = pipelinePath(req.params.name)
-    if (body.baseRevision !== undefined) {
-      const currentYaml = requirePipelineFile(req.params.name)
-      const currentRevision = revisionOf(currentYaml)
-      if (currentRevision !== body.baseRevision) {
-        throw new HttpError(409, 'pipeline revision conflict', {
-          error: 'pipeline revision conflict',
-          revision: currentRevision,
-          yaml: currentYaml,
-        })
-      }
-    }
-    const loaded = loadPipeline(body.yaml)
-    if (!loaded.ok) throw new HttpError(400, loaded.error)
-    mkdirSync(join(libraryRoot, 'pipelines'), { recursive: true })
-    writeFileSync(file, body.yaml)
-    return { ok: true }
-  })
-
-  app.post<{ Body: unknown }>('/api/pipelines', async (req, reply) => {
-    const body = (req.body ?? {}) as { name?: unknown; yaml?: unknown; template?: unknown }
-    if (typeof body.name !== 'string') throw new HttpError(400, 'body must include a string "name" field')
-    guardName(body.name)
-    if (body.yaml !== undefined && typeof body.yaml !== 'string') throw new HttpError(400, 'yaml must be a string')
-    if (body.yaml !== undefined && body.template !== undefined) {
-      throw new HttpError(400, 'provide either yaml or template, not both')
-    }
-    let text: string
-    if (body.template !== undefined) {
-      if (typeof body.template !== 'string' || !Object.hasOwn(BUILTIN_PIPELINES, body.template)) {
-        throw new HttpError(400, 'unknown template')
-      }
-      const pipeline: Pipeline = structuredClone(BUILTIN_PIPELINES[body.template])
-      pipeline.name = body.name
-      text = stringify(pipeline)
-    } else {
-      text = typeof body.yaml === 'string' ? body.yaml : skeletonYaml(body.name)
-    }
-    const file = pipelinePath(body.name)
-    if (existsSync(file)) throw new HttpError(409, 'pipeline already exists')
-    const loaded = loadPipeline(text)
-    if (!loaded.ok) throw new HttpError(422, loaded.error, { status: 'invalid-dsl', error: loaded.error })
-    if (loaded.pipeline.name !== body.name) {
-      const message = 'yaml name does not match "name"'
-      throw new HttpError(422, message, { status: 'invalid-dsl', error: message })
-    }
-    mkdirSync(join(libraryRoot, 'pipelines'), { recursive: true })
-    writeFileSync(file, text)
-    untombstone(`${body.name}.cf.yaml`)
-    return reply.code(201).send({ file: `pipelines/${body.name}.cf.yaml`, name: body.name })
-  })
-
-  app.delete<{ Params: { name: string } }>('/api/pipelines/:name', async (req, reply) => {
-    guardName(req.params.name)
-    const file = pipelinePath(req.params.name)
-    if (!existsSync(file)) throw new HttpError(404, 'pipeline not found')
-    if (!statSync(file).isFile()) throw new HttpError(400, 'not a file')
-    rmSync(file)
-    tombstone(`${req.params.name}.cf.yaml`)
-    return reply.code(204).send()
-  })
-
-  app.post<{ Params: { name: string }; Body: unknown }>('/api/pipelines/:name/validate', async (req) => {
-    guardName(req.params.name)
-    const body = (req.body ?? {}) as { yaml?: unknown }
-    if (body.yaml !== undefined && typeof body.yaml !== 'string') throw new HttpError(400, 'yaml must be a string')
-    const text = typeof body.yaml === 'string' && body.yaml !== ''
-      ? body.yaml
-      : requirePipelineFile(req.params.name)
-    const loaded = loadPipeline(text)
-    return loaded.ok ? { ok: true, warnings: loaded.warnings } : { ok: false, error: loaded.error }
-  })
-
-  app.post<{ Params: { name: string }; Body: unknown }>('/api/pipelines/:name/diff', async (req, reply) => {
-    guardName(req.params.name)
-    const body = (req.body ?? {}) as { targets?: unknown }
-    const targets = parseTargets(body.targets)
-    const { pipeline, warnings } = requirePipeline(req.params.name)
-    // 用户级部署规划：产物路径改写到用户目录（托管文件剔除），diff 以
-    // deployRoot 为根——预览即用户实际将看到的落盘位置
-    const result = planDeploy(libraryRoot, pipeline, targets ?? pipeline.targets, { deployRoot })
-    if (result.status === 'planned' || result.status === 'unchanged') {
-      return { plans: result.plans.map(toPlanDTO), warnings, fingerprint: deploymentFingerprint(deployRoot, req.params.name, result.plans) }
-    }
-    return reply.code(422).send(result)
-  })
-
-  app.post<{ Params: { name: string }; Body: unknown }>('/api/pipelines/:name/deploy', async (req, reply) => {
-    guardName(req.params.name)
-    const body = (req.body ?? {}) as { confirm?: unknown; targets?: unknown; fingerprint?: unknown }
-    if (body.confirm !== true) throw new HttpError(400, 'deploy requires confirm: true')
-    const targets = parseTargets(body.targets)
-    const { pipeline, warnings } = requirePipeline(req.params.name)
-    const result = planDeploy(libraryRoot, pipeline, targets ?? pipeline.targets, { deployRoot })
-    if ((result.status === 'planned' || result.status === 'unchanged') &&
-        body.fingerprint !== deploymentFingerprint(deployRoot, req.params.name, result.plans)) {
-      throw new HttpError(409, '部署内容已变化，请重新生成预览')
-    }
-    if (result.status === 'planned') return { results: executePlans(deployRoot, result.plans), warnings }
-    if (result.status === 'unchanged') return { results: [], unchanged: true, warnings }
-    return reply.code(422).send(result)
-  })
-
   app.get('/api/skills', async () => {
     importProjectLibraries()
     const disabled = readDisabled()
-    const bootstrapState = readBootstrapState(opts.dataRoot)
     const meta = readSkillsMeta()
     const byName = new Map<string, SkillListItem>()
     for (const [name, skill] of Object.entries(BUILTIN_SKILLS)) {
-      const entry: SkillListItem = { name, source: 'builtin', description: skill.description, enabled: !disabled.has(name), preview: skillPreview(skill.prompt), intensity: bootstrapState.skills[name] ?? 'normal' }
+      const entry: SkillListItem = { name, source: 'builtin', description: skill.description, enabled: !disabled.has(name), preview: skillPreview(skill.prompt) }
       if (meta.categories[name] !== undefined) entry.category = meta.categories[name]
       if (meta.origins[name] !== undefined) entry.origin = meta.origins[name]
       byName.set(name, entry)
@@ -712,12 +572,28 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     for (const name of listLocalSkills(libraryRoot)) {
       const text = readFileSync(join(libraryRoot, LOCAL_SKILLS_DIR, name, 'SKILL.md'), 'utf8')
       const parsed = parseSkillMarkdown(text, name)
-      const entry: SkillListItem = { name, source: 'local', description: parsed.description, enabled: !disabled.has(name), preview: skillPreview(parsed.body), intensity: bootstrapState.skills[name] ?? 'normal' }
+      const entry: SkillListItem = { name, source: 'local', description: parsed.description, enabled: !disabled.has(name), preview: skillPreview(parsed.body) }
       if (meta.categories[name] !== undefined) entry.category = meta.categories[name]
       if (meta.origins[name] !== undefined) entry.origin = meta.origins[name]
       byName.set(name, entry)
     }
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
+    const policy = readBootstrapState(opts.dataRoot)
+    const channels = inspectBootstrap(deployRoot, opts.dataRoot, policy)
+    const expected = planSkillsDeploy(libraryRoot, [], { deployRoot })
+    const statuses = expected.status === 'invalid-targets' ? [] : expected.plans
+    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)).map(skill => ({ ...skill,
+      deployment: statuses.map(plan => {
+        const channel = channels[plan.target]
+        const index = channel.names.indexOf(skill.name)
+        const path = toUserScope(plan.target, [{ path: skillArtifactPath(plan.target, skill.name), content: '' }])[0].path
+        const diff = plan.diffs.find(item => item.path === path)
+        return { target: plan.target, artifact: index < 0 ? 'absent' : diff?.status === 'unchanged' ? 'current' : 'stale',
+          injection: index >= 0 && channel.stale ? 'stale' : policy.default === 'off' ? 'off'
+            : index < 0 ? 'not-deployed' : !channel.installed ? 'channel-unavailable'
+              : index >= MAX_BOOTSTRAP_SKILLS ? 'omitted-by-limit' : 'configured',
+        }
+      }),
+    }))
   })
 
   app.get<{ Params: { name: string } }>('/api/skills/:name', async (req) => {
@@ -778,10 +654,9 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
   })
 
   /**
-   * PATCH /api/skills/:name：启停开关 / 引导强度 / 分类（body `{ enabled?,
-   * intensity?, category? }`——至少一项）。内置技能允许切换与打标（仅元
-   * 数据位，无部署副作用）；三者都不是的名称 404。intensity 变更同步重写
-   * opencode AGENTS.md 引导段；category 为 null/空串清除，非空 trim 后
+   * PATCH /api/skills/:name：启停开关 / 分类（body `{ enabled?,
+   * category? }`——至少一项）。内置技能允许切换与打标（仅元
+   * 数据位，无部署副作用）；未知名称 404。category 为 null/空串清除，非空 trim 后
    * ≤32 字符落盘（自由命名，UI 动态聚合筛选 chip）。
    */
   app.patch<{ Params: { name: string }; Body: unknown }>('/api/skills/:name', async (req) => {
@@ -790,30 +665,23 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
       throw new HttpError(400, 'body "enabled" must be a boolean')
     }
-    if (body.intensity !== undefined && body.intensity !== 'normal' && body.intensity !== 'strict') {
-      throw new HttpError(400, 'body "intensity" must be "normal" or "strict"')
+    if (body.intensity !== undefined) {
+      throw new HttpError(400, 'configure skill intensity using /api/bootstrap')
     }
     if (body.category !== undefined && body.category !== null && typeof body.category !== 'string') {
       throw new HttpError(400, 'body "category" must be a string or null')
     }
-    if (body.enabled === undefined && body.intensity === undefined && body.category === undefined) {
-      throw new HttpError(400, 'body must include "enabled" (boolean), "intensity" ("normal"|"strict") or "category" (string|null)')
+    if (body.enabled === undefined && body.category === undefined) {
+      throw new HttpError(400, 'body must include "enabled" (boolean) or "category" (string|null)')
     }
     const file = join(libraryRoot, LOCAL_SKILLS_DIR, req.params.name, 'SKILL.md')
     if (!existsSync(file) && !Object.hasOwn(BUILTIN_SKILLS, req.params.name)) {
       throw new HttpError(404, `skill not found: ${req.params.name}`)
     }
-    const response: { ok: true; name: string; enabled?: boolean; intensity?: 'normal' | 'strict'; category?: string | null } = { ok: true, name: req.params.name }
+    const response: { ok: true; name: string; enabled?: boolean; category?: string | null } = { ok: true, name: req.params.name }
     if (body.enabled !== undefined) {
       setSkillEnabled(req.params.name, body.enabled)
       response.enabled = body.enabled
-    }
-    if (body.intensity !== undefined) {
-      const state = readBootstrapState(opts.dataRoot)
-      state.skills[req.params.name] = body.intensity
-      writeBootstrapState(opts.dataRoot, state)
-      syncOpencodeBootstrap({ home: deployRoot, dataRoot: opts.dataRoot })
-      response.intensity = body.intensity
     }
     if (body.category !== undefined) {
       const raw = body.category
@@ -830,7 +698,7 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     return response
   })
 
-  /** 引导全局设置：默认强度档（off = 一键关闭注入，技能级覆盖也失效）。 */
+  /** 全局引导强度（off = 关闭注入）。 */
   app.get('/api/bootstrap', async () => ({ default: readBootstrapState(opts.dataRoot).default }))
 
   app.patch<{ Body: unknown }>('/api/bootstrap', async (req) => {
@@ -840,6 +708,7 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     }
     const state = readBootstrapState(opts.dataRoot)
     state.default = body.default
+    syncClaudeBootstrap(deployRoot, opts.dataRoot)
     writeBootstrapState(opts.dataRoot, state)
     syncOpencodeBootstrap({ home: deployRoot, dataRoot: opts.dataRoot })
     return { ok: true, default: body.default }
@@ -850,7 +719,10 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     if ('error' in selection) throw new HttpError(selection.status, selection.error)
     const planned = planSkillsDeploy(libraryRoot, targets, { deployRoot, only: selection.names })
     if (planned.status === 'invalid-targets') throw new HttpError(422, planned.error, planned)
-    if (planned.status === 'unchanged') return { results: [], unchanged: true, warnings: [] }
+    if (planned.status === 'unchanged') {
+      syncOpencodeBootstrap({ home: deployRoot, dataRoot: opts.dataRoot })
+      return { results: [], unchanged: true, warnings: [] }
+    }
     const results = executePlans(deployRoot, planned.plans)
     syncOpencodeBootstrap({ home: deployRoot, dataRoot: opts.dataRoot })
     return { results, warnings: [] }
@@ -891,8 +763,8 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     if (planned.status === 'unchanged') {
       // removed 非空时同样带 unchanged——"unchanged"只描述编译侧（无写入），
       // 回收是独立的收敛动作，两者可并存（UI 两块反馈各自渲染）
-      if (removed.length === 0) return { results: [], unchanged: true }
       syncOpencodeBootstrap({ home: deployRoot, dataRoot: opts.dataRoot })
+      if (removed.length === 0) return { results: [], unchanged: true }
       return { results: [], unchanged: true, removed, warnings: [] }
     }
     const results = executePlans(deployRoot, planned.plans)

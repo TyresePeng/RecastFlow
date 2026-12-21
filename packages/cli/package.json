@@ -23,7 +23,9 @@
   },
   "dependencies": {
     "@recastflow/adapters": "workspace:*",
+    "@recastflow/compiler": "workspace:*",
     "@recastflow/core": "workspace:*",
+    "@recastflow/runtime": "workspace:*",
     "@recastflow/server": "workspace:*",
     "@clack/prompts": "^1.9.0",
     "commander": "^12.0.0",

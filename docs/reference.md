@@ -52,6 +52,21 @@ recastflow validate /path/to/your-project/pipelines/xxx.cf.yaml
 
 RecastFlow 原名 CaesarFlow。现有流水线的 `apiVersion: caesarflow/v1`、`.caesarflow/` 历史数据和已部署的钩子路径继续沿用。使用过旧版全局监控时，运行 `recastflow bind --global` 刷新绑定。
 
+## 编译流水线 manifest
+
+项目中的 `pipelines/*.pipeline.ts` 是流水线定义的首选权威源。先在项目中安装 authoring 包（`npm install -D @recastflow/core`）；模块应从它导入 `definePipeline` 并默认导出定义。TypeScript 只在显式源命令中执行：
+
+```bash
+recastflow compile                         # 编译项目中的全部 TS 和旧 YAML 源
+recastflow compile pipelines/examples/example.pipeline.ts
+recastflow compile pipelines/example.cf.yaml --cwd /path/to/project
+recastflow compile --check                 # 只报告 create/update/unchanged，不写盘
+```
+
+输出固定为 `pipelines/generated/<逻辑名称>.manifest.json`，与源文件名无关。生成的 manifest 是确定、可审查并应提交的项目资产；重复编译不会重写字节未变的文件。`--check` 在需要 create/update 时退出 1，适合 CI 漂移检查。项目编译会跨全部源检查重复逻辑名称；显式单源编译不会执行这项全项目重复检查，因此合并前仍应运行一次无 source 参数的项目编译。
+
+`pipelines/*.cf.yaml` 与等价 TypeScript 生成相同的 manifest。项目级编译只扫描 `pipelines/` 的直接子文件。仓库将等价的 [TypeScript 示例](../pipelines/examples/example.pipeline.ts) 放在子目录，可用上面的单文件命令编译。[YAML 示例](../pipelines/example.cf.yaml) 可继续用于 `deploy` 和 `run --plan`；Web 目录和托管运行读取生成的 manifest。在自己的项目中迁移时，为每个逻辑名称保留一个参与项目级编译的源文件。`compile` 会执行显式选中的 TypeScript 源模块，请使用可信项目。
+
 ## Deploy
 
 `deploy` 将 pipeline 编译为目标 CLI 的原生配置并写入当前项目：
@@ -130,11 +145,11 @@ OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4317/api/token-usage/otlp/v1/l
 
 ## 观察流语义
 
-观察会话（session_start 携带空 pipeline 归属）在 Sessions 视图的实时表现：
+所有普通 CLI 会话在「运行会话」视图展示实时记录：
 
 - **工具时间线**：同一会话内有调用 ID 的开始和结束事件合为一行，显示操作对象、耗时和可用的结果。展开可查看路径、命令片段和原始事件。旧日志按已有信息显示。「正在做什么」实时显示最近仍在执行的工具。
 - **文件面板**：「本次会话动了哪些文件」——从 Write/Edit/Read 的 tool_start 收集去重累积。
-- **观察流画布**：无 pipeline 归属的会话自动生成节点链（main 主对话占位 + subagent 首现序 agent 节点），复用 VueFlow 线性布局；点击节点 → 时间线过滤该节点动作（再点清除）。
+- **代理和会话关系**：可按日志记录的代理标签过滤事件；父子关系只来自宿主显式记录。历史 `pipeline` 字段只作为声明展示，不从事件顺序或名称推断依赖关系。
 - **会话「已完成」**：OpenCode 的空闲表示本轮结束；Claude Code 的 `SessionEnd` 表示会话结束。这些状态不等于任务成功，显式失败或终态中的失败节点会显示为失败。
 
 ## 技能库
@@ -152,11 +167,11 @@ OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4317/api/token-usage/otlp/v1/l
 
 | 档位 | 语义 |
 | --- | --- |
-| `关闭`（off） | 全部不注入——技能仍可用 Skill 工具手动调用（一键关闭，技能级覆盖也失效） |
+| `关闭`（off） | 全部不注入；已部署技能仍可用 Skill 工具手动调用 |
 | `温和`（normal，默认） | 「任务开始前检查清单，命中再调用」 |
 | `严格`（strict） | 「哪怕只有 1% 适用也必须先调用」（措辞对齐 superpowers） |
 
-强度模型：**全局默认档**（`<数据根>/library.intensity.json` 的 `default`）+ **技能级覆盖**（同名 skills 表，API 为 PATCH `/api/skills/:name` body `{intensity: 'normal'|'strict'}`，列表行的「温和/严格」chip 即此开关）。注入清单按名称排序、上限 20 个（超出省略并提示数量）。
+强度模型：**一个全局档位**。旧文件读 `default`，忽略 `skills` 覆盖表；下次显式设置写入 `<数据根>/library.intensity.json` 的 `{ "version": 2, "intensity": "…" }`。在全局部署面板或用 PATCH `/api/bootstrap`（`{ "default": "strict" }` 等）设置。技能列表分别展示源启用、目标产物是否存在或过期，以及注入通道状态。`configured` 表示配置已就绪；会话是否加载由宿主决定。注入清单按名称排序、上限 20 个，超出的条目标为 `omitted-by-limit`。
 
 两端注入通道（全局模式，bind/部署时自动维护）：
 
@@ -165,14 +180,27 @@ OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4317/api/token-usage/otlp/v1/l
 
 技能解析优先级全链路一致：**本地 > 内置**（compile/checkTemplates/deploy/rollback 同步学习 `skills/<name>/SKILL.md` 本地技能；单项目模式读项目根，全局库模式读数据根）。
 
-## 固化为流程
+## 托管运行
 
-观察会话 → pipeline 草稿的闭环（Sessions 详情页「固化为流程」按钮）：
+托管运行接受由 Agent、Command、人工 Gate 组成的单一线性链：仅无条件边，`maxParallel: 1`。不支持自动重试、分支、控制节点或自动审批。Web 只允许为一次运行覆盖 manifest 中声明的字符串或列表输入；命令通过 `RECASTFLOW_INPUTS_JSON` 读取这些值，命令文本不进行输入插值。
 
-1. **观察**：`recastflow observe` 后任意 CLI 会话的节点/工具流实时上图；
-2. **固化**：前端直调 `captureToPipeline`（`@recastflow/core` 纯函数）从事件流反推草稿 yaml（main command 链头 + subagent 首现线性链；节点名不合规自动 sanitize 并出 warning）→ POST `/api/pipelines` 落草稿；
-3. **编排**：跳转画布编辑草稿——加 gate（人工审批卡点）、补 template/配技能、调 targets；
-4. **部署**：Deploy 抽屉正常部署，后续按规范编排运行。
+```bash
+recastflow compile
+recastflow run pipelines/generated/my-flow.manifest.json --inputs '{"subject":"docs"}'
+recastflow runs list
+recastflow runs show <id>
+recastflow runs events <id>
+recastflow runs approve <id>
+recastflow runs reject <id>
+recastflow runs cancel <id>
+recastflow runs retry <id> --confirm
+```
+
+运行、任务、尝试、审批和事件保存在 SQLite。历史拓扑读取创建时的 manifest 快照。CLI 和项目 Web 服务默认共用项目内 `.caesarflow/runs.sqlite`；全局 Web 服务使用 `<数据根>/projects/<项目 ID>/runs.sqlite`。CLI 用 `--cwd <项目路径> --state-dir <数据根>/projects/<项目 ID>` 可访问相同的全局运行历史。
+
+CLI 执行遇审批暂停时退出 `3`，成功退出 `0`，失败或中断退出 `1`。等待中的审批在重启后仍有效。若进程在任务中途退出，运行会标记 `interrupted`，不会自动重放。确认旧进程已结束并检查工作区改动后，可显式重试；已成功的任务不会重跑。托管日志含有限长度的 stdout/stderr，与普通观察会话的日志分开。
+
+在仓库中可运行 `recastflow run pipelines/generated/managed-review.manifest.json`，体验命令和人工审批，无需模型连接。
 
 ## Server & UI
 
@@ -203,21 +231,21 @@ recastflow ui        # 或 node packages/cli/dist/index.js ui --no-open
 
 - **壳**：左侧主导航（概览/流水线/运行会话/技能库）+ 主题三态切换（跟随系统/浅色/深色）+ 连接状态探针（15s 轮询 `/api/health`）+ 项目切换器沉底；窄屏（≤880px）侧栏折叠为图标栏。
 - **概览**（`/`）：自动发现项目数、运行中/阻塞/失败、今日会话、流程数量、CLI 分布、最近会话（深链直达详情）；零数据时给出「直接打开 CLI 开始工作」引导。
-- **Pipeline 列表**（`/pipelines`）：**全局库**（`ui --global` 时库本体在 `<数据根>/pipelines/`，与项目解耦、无需 projectId）——卡片/紧凑表格切换、名称/描述/文件搜索、target 与有效性过滤、名称/节点数排序、模板化新建、YAML 导入导出、复制/删除（统一确认）；单项目模式仍读写项目根。
-- **编排器**（`/pipelines/:name`）：`PipelineStudio` 拆分组件——画布（Vue Flow + 模板面板 + 节点复制 + 撤销/重做）、YAML（CodeMirror 6，语法高亮/搜索/错误定位）、分栏三模式；画布修改生成 YAML、YAML 合法时反向更新图；保存带 `revision` 乐观并发，冲突时提供「比较 / 加载最新 / 另存副本」；草稿自动保存，异常退出可恢复。
-- **运行视图**（`/sessions`）：组合过滤（pipeline / CLI / 派生状态 / 时间窗 / 关键字）；详情支持 `/sessions/:id` 深链直达、复制会话 ID、导出 JSONL、自动跟随最新事件、节点联动时间线过滤、原始 JSON 展开；观察会话渲染观察流画布 + 工具徽标时间线 + 文件面板。
+- **流水线目录**（`/pipelines`）：按项目读取 `pipelines/generated/*.manifest.json`，展示校验结果、只读拓扑、声明的输入和部署预览。
+- **运行会话**（`/sessions`）：筛选观察记录；详情支持深链、复制会话 ID、导出 JSONL、自动跟随、按代理标签过滤和展开原始事件。
+- **托管运行**（`/runs`）：按项目查看历史、实时任务状态和创建时的拓扑，审批、取消或确认重试中断任务。
 - **技能库**（`/skills`）：内置/本地技能卡片 + markdown 编辑 + 整库部署到 targets（见「技能库」小节）。
-- **部署语义（全局库模式）**：deploy 把库内容分发到**用户级 CLI 目录**（agent → `~/.claude/agents/`、`~/.config/opencode/agent/`；command/skill 同理映射）——对所有项目生效。观察器产物（claude settings/hooks、opencode 观察插件）在用户级被剔除，由 `bind --global` 托管。
+- **全局模式**：流水线来源是所选项目；部署写入用户级 CLI 目录，观察器由 `bind --global` 单独维护。旧的 `<数据根>/pipelines/*.cf.yaml` 可通过只读迁移 API 取出，放进所属项目的 `pipelines/` 再编译。
 
 ### Playwright e2e
 
 浏览器用例位于 `packages/web/e2e/`，通过 `pnpm e2e` 单独运行：
 
-- `smoke.spec.ts` — `spec §8` 全链路冒烟（列表 → 画布编辑/连线/保存 → deploy 落盘 → sessions SSE 状态色 → 无页面错误）；
+- `managed-run.spec.ts` — 只读目录、部署预览和确认、单次输入覆盖、审批与固定快照；
 - `sessions-live.spec.ts` — 列表实时性（直写 session 文件 → 列表页自动出现，不刷新）；
 - `project-switch.spec.ts` — 多项目切换（切换器换根：流水线列表随激活根切换并可还原）；
-- `main-loop.spec.ts` — 主闭环（模拟观察事件 → 固化 → 编辑 → 部署 → 实时观测）、保存冲突和会话深链；
-- `workbench.spec.ts` — 技能趋势、引导式配置、窄屏操作与技能批量部署。
+- `session-observation.spec.ts` — 会话深链、记录事实和实时追加；
+- `workbench.spec.ts` — 技能趋势、窄屏操作与技能批量部署。
 
 ```bash
 pnpm build                                                       # e2e 需要 web dist 与各包构建产物
@@ -231,14 +259,15 @@ globalSetup 自管生命周期：mkdtemp 临时项目（demo pipeline 夹具）+
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/pipelines` | 列出 `pipelines/*.cf.yaml`（file / name / valid；valid 时附 nodes / targets） |
-| GET | `/api/pipelines/:name` | 读取单个 pipeline 的 yaml 原文 |
-| POST | `/api/pipelines` | 创建 pipeline（`{ name, yaml? \| template? }`：yaml 原文 / 内置模板实例化 / 缺省最小骨架） |
-| PUT | `/api/pipelines/:name` | 覆写 yaml（非法 DSL 拒绝写入，400） |
-| DELETE | `/api/pipelines/:name` | 删除 pipeline（404 兜底，不做回收站） |
-| POST | `/api/pipelines/:name/validate` | DSL 校验（不含模板门禁）；body 传 `{ yaml }` 可校验未落盘的草稿 |
+| GET | `/api/pipelines` | 项目 manifest 目录，含校验结果；多项目全局模式使用 `?projectId=` |
+| GET | `/api/pipelines/:name` | 读取经校验的 manifest |
+| GET | `/api/legacy-pipelines[/:name]` | 只读 YAML 迁移列表和原文 |
 | POST | `/api/pipelines/:name/diff` | 编译 diff 预览，不写盘 |
 | POST | `/api/pipelines/:name/deploy` | 发送 `confirm: true` 与 `/diff` 返回的 `fingerprint`；计划变更返回 409，需重做预览 |
+| POST | `/api/pipelines/:name/runs` | 用 `{ manifestHash, target?, inputs? }` 启动托管运行 |
+| GET | `/api/runs`、`/api/runs/:id` | 运行历史和含固定 manifest 的详情 |
+| POST | `/api/runs/:id/approval`、`/cancel`、`/retry` | 审批传 `{ taskId, approved }`，重试传 `{ confirm: true }` |
+| GET | `/api/runs/:id/events`、`/stream` | 按 `?after=<seq>` 分页的事件，以及实时状态 SSE |
 | GET | `/api/templates` | 内置模板目录（pipelines / agents / skills 三表） |
 | GET | `/api/capabilities` | 适配器能力元数据（显示名/节点类型/条件模式/观察能力，前端值域收敛用） |
 | GET | `/api/health` | 健康探针（pid + 版本，壳侧栏连接状态用） |
@@ -334,9 +363,9 @@ groups:
       - { id: compile, type: command, command: pnpm build, verify: [pnpm test] }
 ```
 
-group 只能嵌套一层，内部只允许 `agent`、`skill`、`gate`、`command`；所有 scope 的节点 id 全局唯一。画布只显示顶层控制节点。已从 YAML 载入的 foreach/loop 可以在属性面板编辑来源、别名、并发/轮数、body 和 until；新建控制节点以及新建或编辑 group 内部节点仍需使用 YAML。
+group 只能嵌套一层，内部只允许 `agent`、`skill`、`gate`、`command`；所有 scope 的节点 id 全局唯一。目录拓扑只显示顶层控制节点；编辑定义后重新编译即可更新目录。
 
-人工确认由宿主 CLI 遵循生成的指令，RecastFlow 服务不会强制挂起执行；OpenCode 适配器不采集 `gate_wait` / `gate_pass`。基础示例见 [`example.cf.yaml`](../pipelines/example.cf.yaml)，条件分支见 [`branching-example.cf.yaml`](../pipelines/branching-example.cf.yaml)，运行时字段和控制流见 [`runtime-control.cf.yaml`](../pipelines/runtime-control.cf.yaml)；三者都可以直接校验。
+部署为原生 CLI 命令时，人工确认由宿主遵循生成的指令；托管运行的人工审批由 RecastFlow 持久化并暂停执行。基础示例见 [`example.cf.yaml`](../pipelines/example.cf.yaml)，条件分支见 [`branching-example.cf.yaml`](../pipelines/branching-example.cf.yaml)，运行时字段和控制流见 [`runtime-control.cf.yaml`](../pipelines/runtime-control.cf.yaml)；三者都可以直接校验。
 
 ### 节点类型
 
@@ -411,7 +440,7 @@ group 只能嵌套一层，内部只允许 `agent`、`skill`、`gate`、`command
 
 ### 查看运行计划
 
-当前版本提供只读计划命令，不执行任何任务：
+`--plan` 读取旧 YAML 并输出只读计划：
 
 ```bash
 recastflow run pipelines/example.cf.yaml --plan
@@ -421,7 +450,7 @@ recastflow run pipelines/example.cf.yaml --plan --cwd /path/to/project
 
 计划摘要按拓扑顺序列出 executor、command/gate 信息、agent/skill 模板/模型/工具、节点验收命令、foreach/loop 的 body，以及规范化 `PipelineIR` 的 SHA-256 `irHash`。摘要不展开 inputs、env、instructions、outputs、retry、timeoutMs 或 continueOnError；完整声明仍以 YAML 为准。`irHash` 基于规范化 IR 计算，覆盖的策略数据比摘要更多。`--target` 缺省取流水线 `targets[0]`，并且必须属于该流水线。`--json` 只向 stdout 输出 JSON，警告写 stderr。无效 DSL、文件或 target 退出码为 `2`。
 
-不带 `--plan` 时命令退出码为 `1` 并提示执行能力尚未提供；真正运行、重试、人工 gate、foreach/loop 动态展开和恢复属于未来版本。
+使用生成的 `.manifest.json` 作为参数可启动[托管运行](#托管运行)。
 
 ## Monorepo 结构
 
@@ -429,9 +458,11 @@ recastflow run pipelines/example.cf.yaml --plan --cwd /path/to/project
 packages/
   core/       @recastflow/core      DSL schema、图校验、加载器、会话模型（tool 事件）、adapter 契约 + topoOrder + 通用 diff/deploy/backup/rollback + 观察固化 captureToPipeline（纯逻辑，无 IO）
   adapters/   @recastflow/adapters  claude-code / opencode 编译器 + hooks v2 全量工具遥测 + 内置模板（4 套 pipeline / 13 agent / skills）+ 技能本地化 + detect + 契约测试
-  cli/        @recastflow/cli       recastflow 命令行入口（bin: recastflow；含 observe 与只读 run --plan）
+  compiler/   @recastflow/compiler TypeScript / YAML manifest 编译
+  runtime/    @recastflow/runtime  SQLite、线性任务执行与人工审批
+  cli/        @recastflow/cli       编译、部署、观察和托管运行命令
   server/     @recastflow/server    fastify REST（pipelines/sessions/skills）+ chokidar 会话聚合 + SSE 实时推送
-  web/        @recastflow/web       Vue 3 + Vue Flow 画布（含观察流画布、技能库、固化为流程）
+  web/        @recastflow/web       Vue 3 工作台：目录、观察会话、托管运行和技能库
 ```
 
 下游包只允许从 `@recastflow/core` 的 barrel 导入（公共 API surface 有契约测试钉住）。
@@ -455,7 +486,7 @@ pnpm -r test   # 按包跑测试
 
 正式发版使用 [Release 工作流](../.github/workflows/release.yml)。首次使用前，在 npm 上创建对 `@recastflow` 的包有读写权限的访问令牌，并添加为 GitHub 仓库的机密 `NPM_TOKEN`（Settings → Secrets and variables → Actions）。
 
-之后每次发版，在仓库的 Actions 页面选择 "Release"，点击 "Run workflow"，输入新的版本号（例如 `1.0.1`）。工作流会校验版本号，修改四个包的版本，运行 lint 和单元测试，把版本修改提交到所选分支并打上 `v<版本>` 标签，然后按 `core` → `adapters` → `server` → `cli` 的顺序发布到 npm。版本号必须高于当前版本，并且没有发布过。发布中途失败时，用同一个版本号重新运行，已经在 npm 上的包会被跳过。发布后单独安装 CLI 即可，无需手动安装其余包。
+之后每次发版，在仓库的 Actions 页面选择 "Release"，点击 "Run workflow"，输入新的版本号。工作流会校验版本号，更新六个包的版本，运行 lint 和单元测试，把版本修改提交到所选分支并打上 `v<版本>` 标签，然后按 `core` → `compiler` → `adapters` → `runtime` → `server` → `cli` 的顺序发布到 npm。版本号必须高于当前版本，并且没有发布过。发布中途失败时，用同一个版本号重新运行，已经在 npm 上的包会被跳过。发布后单独安装 CLI 即可。
 
 需要在本机检查发布包时，在工作区根目录通过 `pnpm test`、`pnpm lint` 和 `pnpm e2e` 后生成：
 
@@ -463,7 +494,7 @@ pnpm -r test   # 按包跑测试
 pnpm run pack:release --pack-destination ./release
 ```
 
-该命令打包 `@recastflow/core`、`@recastflow/adapters`、`@recastflow/server` 和 `@recastflow/cli`。服务端 tarball 自带 Web 工作台，四个 tarball 都带许可证，可以把四个 tarball 一起交给 `npm install -g --ignore-scripts` 试装。
+该命令打包 core、compiler、adapters、runtime、server 和 cli。服务端 tarball 自带 Web 工作台。把六个 tarball 一起交给 `npm install --prefix <临时目录> --ignore-scripts`，即可在隔离目录中试装本次构建的依赖。
 
 npm 包页面的正文来自 [`packages/cli/README.md`](../packages/cli/README.md)。更新正文或包元数据后，需要发布新的 CLI 版本才会反映到 npm 页面。先用 `npm publish <tarball> --access public --tag next` 逐个发布，确认仅安装 CLI 的确可使用新版工作台，再用 `npm dist-tag add <package>@<version> latest` 按依赖顺序提升标签。
 
@@ -473,15 +504,13 @@ npm 包页面的正文来自 [`packages/cli/README.md`](../packages/cli/README.m
 
 - **opencode gate 不可行（spike 结论）**：opencode 1.19.0 没有可挂钩的提问类工具；唯一挂得上「等人」语义的 `permission.ask` 是裁决钩子（插件决定 allow/deny，每次权限调用都触发），映射成 gate_wait/gate_pass 会刷屏且语义错位——故 opencode 侧不 emit gate 事件（结论已写入插件源码注释）。
 - **hooks 真机验证**：opencode PASS / claude-code 待跑（opencode 通道 2026-11-20 真机 PASS；hooks v2 的 claude-code 通道真机验证同样待跑）。
-- **观察流画布只从 node_start 生长**：gate_wait 若没有前置 node_start 不上图（只在时间线与摘要计数中出现）；主对话的直接动作（读文件/跑命令）不产生节点，由固定 main 占位节点承接。
 - **技能部署写盘是用户级**：「部署到 targets」写入用户级 CLI 目录（`~/.claude/skills/`、`~/.config/opencode/skills/`），无项目级部署；内置技能不落盘（各 CLI 已自带）。
 - **技能自动引导仅全局模式**：bootstrap 注入只服务全局库部署（deployRoot = 用户主目录）；单项目模式的部署不注入。opencode 侧引导依赖 `~/.config/opencode/AGENTS.md` 托管段（`CAESARFLOW_SKILLS` 标记注释）——请勿手工改写段内内容（server 会在下次部署/强度变更时重写），段外内容不受影响；强度状态文件损坏按缺省档兜底，绝不阻断会话启动。
 - **登录自启仅覆盖 macOS / Windows**：LaunchAgent 与启动文件夹 VBS 分别在 darwin / win32 安装；Linux 靠懒启动兜底（首次监控事件唤起服务），重启后到首次 CLI 会话之间 4317 不可用。
 - **GitHub 导入的 URL 简化**：`/tree/` 形态的 ref 只取单段（分支名含斜杠的仓库请用短格式 + 显式 ref 参数）；仅支持公开仓库直连（私有仓经 env token）；不支持 Claude 插件 marketplace 等非 `SKILL.md` 布局的仓库。
-- **hook 事件不带 pipeline 归属**：事件只含 `{ts, event, node}`，运行详情页对无归属会话按「节点名 ⊆ 某 pipeline 节点集」唯一命中反推画布（0/多候选降级为观察流画布兜底）；归属归因本体留给后续计划。
 - **分支条件是 prompt/CLI 指令级软约束**：`when: on-success / on-failure` 编译进入口命令文本，依赖 CLI 遵循指令——不是运行时强制调度；不要把它当作事务性分支保证。
 - **卸载后的自动清理依赖 CLI 事件**：npm、pnpm 和 yarn 不执行卸载脚本。卸载包之后，要等下一次 Claude Code 或 OpenCode 事件触发采集器，再经过约 60 秒的宽限期，全局绑定才会自动移除；这期间不再使用 CLI 时，绑定会一直保留。希望立即清理时运行 `recastflow unbind --global`。`verify:hooks` 是项目级 CLI 冒烟检查，要求同一会话出现配对的节点起止事件，报告保存在本次临时项目中。`--dry-run` 仍会向临时项目部署，但跳过轮询和报告。自动化录制器测试使用模拟事件，不能替代在真实 Claude Code 和 OpenCode 上分别验证全局绑定、退出与恢复。
-- **单项目激活制下 activate 影响所有已连接客户端**：`recastflow ui --projects` 多根模式的切换是 server 全局状态（多标签页共享同一激活根）；全局库模式下流水线/技能与项目解耦，`--global` 服务的 activate 仅做存在性校验（兼容端点）。
+- **激活制下 activate 影响未指定项目的请求**：`recastflow ui --projects` 的激活根由多标签页共享；全局服务按显式项目选择查找流水线和托管运行，`activate` 仅校验项目是否存在。
 - **会话终态依赖 CLI 生命周期信号**：opencode 侧 `session.status`（busy/idle）与 claude 侧 `SessionEnd`/resume 上报终态与复活（session_active）；进程被 kill -9 / 断电等收不到信号的退出仍无终态——列表 UI 对超过 30 分钟无事件的「运行中」会话降级显示为「未知」兜底。
 
 ## License

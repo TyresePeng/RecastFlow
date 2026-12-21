@@ -9,14 +9,12 @@ import type { Target } from '@recastflow/core'
 import {
   ApiError,
   activateProject,
-  createPipeline,
   createSkill,
-  deletePipeline,
   deleteSkill,
   deployPipeline,
   deploySkills,
   diffPipeline,
-  getPipeline,
+  getPipelineManifest,
   getSession,
   getSkill,
   getTemplates,
@@ -24,10 +22,9 @@ import {
   listProjects,
   listSessions,
   listSkills,
-  putPipeline,
   setPipelineProjectContext,
   updateSkill,
-  validatePipeline,
+  startManagedRun,
 } from './api'
 
 const fetchMock = vi.fn()
@@ -60,52 +57,15 @@ describe('api client', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/pipelines', { method: 'GET' })
   })
 
-  it('getPipeline returns raw yaml and name', async () => {
+  it('loads a compiled manifest from the selected project', async () => {
     vi.stubGlobal('fetch', fetchMock)
-    fetchMock.mockResolvedValueOnce(fakeRes(200, { yaml: 'apiVersion: caesarflow/v1\n', name: 'example' }))
-    await expect(getPipeline('example')).resolves.toEqual({
-      yaml: 'apiVersion: caesarflow/v1\n',
-      name: 'example',
-    })
-    expect(fetchMock).toHaveBeenCalledWith('/api/pipelines/example', { method: 'GET' })
+    const dto = { name: 'demo', manifest: { pipeline: { name: 'demo' }, manifestHash: 'version' } }
+    fetchMock.mockResolvedValueOnce(fakeRes(200, dto))
+    await expect(getPipelineManifest('demo', 'p 1')).resolves.toEqual(dto)
+    expect(fetchMock).toHaveBeenCalledWith('/api/pipelines/demo?projectId=p%201', { method: 'GET' })
   })
 
-  it('putPipeline PUTs yaml in json body', async () => {
-    vi.stubGlobal('fetch', fetchMock)
-    fetchMock.mockResolvedValueOnce(fakeRes(200, { ok: true }))
-    await expect(putPipeline('example', 'apiVersion: caesarflow/v1\n')).resolves.toEqual({ ok: true })
-    expect(fetchMock).toHaveBeenCalledWith('/api/pipelines/example', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ yaml: 'apiVersion: caesarflow/v1\n' }),
-    })
-  })
-
-  it('supports explicit projectId and baseRevision for optimistic saves', async () => {
-    vi.stubGlobal('fetch', fetchMock)
-    fetchMock
-      .mockResolvedValueOnce(fakeRes(200, { yaml: 'name: demo\n', name: 'demo', revision: 'r2', projectId: 'p 1' }))
-      .mockResolvedValueOnce(fakeRes(200, { ok: true, revision: 'r3' }))
-      .mockResolvedValueOnce(fakeRes(200, { ok: true, warnings: [] }))
-
-    await getPipeline('demo', { projectId: 'p 1' })
-    await putPipeline('demo', 'name: demo\n', { projectId: 'p 1', baseRevision: 'r2' })
-    await validatePipeline('demo', 'name: demo\n', { projectId: 'p 1' })
-
-    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/pipelines/demo?projectId=p%201', { method: 'GET' })
-    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/pipelines/demo?projectId=p%201', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ yaml: 'name: demo\n', baseRevision: 'r2' }),
-    })
-    expect(fetchMock).toHaveBeenNthCalledWith(3, '/api/pipelines/demo/validate?projectId=p%201', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ yaml: 'name: demo\n' }),
-    })
-  })
-
-  it('uses the Studio project context for legacy diff calls and lets explicit options win', async () => {
+  it('uses the active project context for deploy previews and lets explicit options win', async () => {
     vi.stubGlobal('fetch', fetchMock)
     fetchMock.mockResolvedValue(fakeRes(200, { plans: [], warnings: [] }))
     setPipelineProjectContext('p1')
@@ -117,48 +77,15 @@ describe('api client', () => {
     ])
   })
 
-  it('createPipeline posts body and returns 201 payload', async () => {
+  it('starts a managed run for a scoped manifest version and declared overrides', async () => {
     vi.stubGlobal('fetch', fetchMock)
-    fetchMock.mockResolvedValueOnce(fakeRes(201, { file: 'pipelines/demo.cf.yaml', name: 'demo' }))
-    await expect(createPipeline({ name: 'demo', template: 'code-review' })).resolves.toEqual({
-      file: 'pipelines/demo.cf.yaml',
-      name: 'demo',
-    })
-    expect(fetchMock).toHaveBeenCalledWith('/api/pipelines', {
+    fetchMock.mockResolvedValueOnce(fakeRes(201, { id: 'run-1' }))
+    const body = { manifestHash: 'version', target: 'claude-code' as const, inputs: { subject: 'docs' } }
+    await expect(startManagedRun('demo', body, 'project')).resolves.toEqual({ id: 'run-1' })
+    expect(fetchMock).toHaveBeenCalledWith('/api/pipelines/demo/runs?projectId=project', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'demo', template: 'code-review' }),
-    })
-  })
-
-  it('deletePipeline resolves undefined on 204', async () => {
-    vi.stubGlobal('fetch', fetchMock)
-    fetchMock.mockResolvedValueOnce(fakeRes(204))
-    await expect(deletePipeline('example')).resolves.toBeUndefined()
-    expect(fetchMock).toHaveBeenCalledWith('/api/pipelines/example', { method: 'DELETE' })
-  })
-
-  it('validatePipeline maps ok:false without throwing', async () => {
-    vi.stubGlobal('fetch', fetchMock)
-    fetchMock.mockResolvedValueOnce(fakeRes(200, { ok: false, error: 'nodes must not be empty' }))
-    await expect(validatePipeline('example')).resolves.toEqual({
-      ok: false,
-      error: 'nodes must not be empty',
-    })
-    expect(fetchMock).toHaveBeenCalledWith('/api/pipelines/example/validate', { method: 'POST' })
-  })
-
-  it('validatePipeline posts draft yaml in the body when provided', async () => {
-    vi.stubGlobal('fetch', fetchMock)
-    fetchMock.mockResolvedValueOnce(fakeRes(200, { ok: true, warnings: [] }))
-    await expect(validatePipeline('example', 'apiVersion: caesarflow/v1\nname: example\n')).resolves.toEqual({
-      ok: true,
-      warnings: [],
-    })
-    expect(fetchMock).toHaveBeenCalledWith('/api/pipelines/example/validate', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ yaml: 'apiVersion: caesarflow/v1\nname: example\n' }),
+      body: JSON.stringify(body),
     })
   })
 
@@ -248,13 +175,13 @@ describe('api client', () => {
 
   it('throws ApiError with body.error message and payload on non-2xx JSON', async () => {
     vi.stubGlobal('fetch', fetchMock)
-    fetchMock.mockResolvedValueOnce(fakeRes(409, { error: 'pipeline already exists' }))
-    const err = await createPipeline({ name: 'example' }).catch((e: unknown) => e)
+    fetchMock.mockResolvedValueOnce(fakeRes(409, { error: 'pipeline changed' }))
+    const err = await deployPipeline('example', { confirm: true, fingerprint: 'stale' }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ApiError)
     const apiErr = err as ApiError
     expect(apiErr.status).toBe(409)
-    expect(apiErr.message).toBe('pipeline already exists')
-    expect(apiErr.payload).toEqual({ error: 'pipeline already exists' })
+    expect(apiErr.message).toBe('pipeline changed')
+    expect(apiErr.payload).toEqual({ error: 'pipeline changed' })
   })
 
   it('wraps fetch network failures as ApiError with status 0', async () => {
@@ -270,7 +197,7 @@ describe('api client', () => {
   it('extracts message from nested error object payloads', async () => {
     vi.stubGlobal('fetch', fetchMock)
     fetchMock.mockResolvedValueOnce(fakeRes(422, { error: { message: 'nested reason' } }))
-    const err = await validatePipeline('example').catch((e: unknown) => e)
+    const err = await getPipelineManifest('example').catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ApiError)
     expect((err as ApiError).message).toBe('nested reason')
   })

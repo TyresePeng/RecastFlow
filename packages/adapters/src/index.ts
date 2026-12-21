@@ -31,7 +31,7 @@ export {
   BOOTSTRAP_MJS_SOURCE, BOOTSTRAP_AGENTS_START, BOOTSTRAP_AGENTS_END, BOOTSTRAP_STATE_FILE,
   MAX_BOOTSTRAP_SKILLS, readBootstrapState, writeBootstrapState, resolveBootstrapSkills,
   renderBootstrapContext, renderOpencodeAgentsBlock, upsertManagedBlock, stripManagedBlock,
-  syncOpencodeBootstrap, removeOpencodeBootstrap,
+  syncOpencodeBootstrap, removeOpencodeBootstrap, inspectBootstrap, syncClaudeBootstrap,
 } from './bootstrap.js'
 export type { BootstrapIntensity, BootstrapDefaultIntensity, BootstrapState, ResolvedBootstrapSkill } from './bootstrap.js'
 export { parseGitHubSource } from './github.js'

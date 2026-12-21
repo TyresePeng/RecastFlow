@@ -24,20 +24,19 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, basename, resolve } from 'node:path'
 import { ID_PATTERN, loadPipeline } from '@recastflow/core'
-import type { CliId, CompiledFile, FileDiff, NodeState, Pipeline, SessionRun, Target, ValidationIssue } from '@recastflow/core'
+import type { CliId, NodeState, SessionRun } from '@recastflow/core'
 import {
   ADAPTERS,
   BUILTIN_AGENT_TEMPLATES, BUILTIN_PIPELINES, BUILTIN_SKILLS,
-  executePlans, hasProjectMarker, listLocalSkills, LOCAL_SKILLS_DIR, parseSkillMarkdown, planDeploy, planSkillsDeploy,
+  executePlans, hasProjectMarker, listLocalSkills, LOCAL_SKILLS_DIR, parseSkillMarkdown, planSkillsDeploy,
   scanProjectRoots,
 } from '@recastflow/adapters'
-import type { DeployPlan } from '@recastflow/adapters'
-import { stringify } from 'yaml'
+import { registerManifestCatalog } from './manifest-catalog.js'
+import { registerManagedRuns } from './managed-runs.js'
 import { SessionStore } from './sessions.js'
 import { buildCentralServer } from './central-server.js'
 import { SERVER_VERSION } from './version.js'
 import { validateSkillDeploySelection } from './skill-deploy-selection.js'
-import { deploymentFingerprint } from './deployment-preview.js'
 import { streamSession } from './session-stream.js'
 
 export { findWebDist } from './web-dist.js'
@@ -104,12 +103,6 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]+$/
  * 不应也无需拿到）；files（含编译产物全文）与 diffs（逐文件 before/after）
  * 保留——diff 预览 UI 直接消费，避免二次请求。
  */
-type PlanDTO = {
-  target: Target
-  files: CompiledFile[]
-  diffs: FileDiff[]
-  counts: DeployPlan['counts']
-}
 
 /**
  * 会话列表 DTO：剔除 events 大数组（逐会话全量事件由 /api/sessions/:id 或
@@ -169,18 +162,6 @@ const BUILTIN_TEMPLATES = {
  * 画布改写）；无 edges——单节点图豁免孤儿检测，骨架 warnings 为空。targets 取
  * claude-code（DSL 必填 min(1)，无缺省）。文本以换行结尾（文件常规形态）。
  */
-function skeletonYaml(name: string): string {
-  return [
-    'apiVersion: caesarflow/v1',
-    `name: ${name}`,
-    'targets: [claude-code]',
-    'nodes:',
-    '  - id: start',
-    '    type: command',
-    "    command: echo 'replace me'",
-    'edges: []',
-  ].join('\n') + '\n'
-}
 
 /**
  * 创建 fastify 实例并挂载全部路由。同步工厂（不 await ready）：插件注册
@@ -319,6 +300,12 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     watcher.on('change', (path) => sessionsStore.ingestFile(path))
     watcher.on('unlink', (path) => sessionsStore.removeFile(path))
     watcher.on('error', () => {})
+    // Reconcile writes that land between the initial store replay and native watch registration.
+    watcher.once('ready', () => {
+      try {
+        for (const file of readdirSync(dir)) sessionsStore.ingestFile(join(dir, file))
+      } catch { /* the watched directory may have been removed */ }
+    })
     return watcher
   }
 
@@ -346,19 +333,6 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     }
   })
 
-  /**
-   * 读文件并解析为 Pipeline；盘上内容非法 → 422（invalid-dsl 判别载荷）。
-   * loader 的 warnings（ORPHAN_NODE 等非阻断问题）随 pipeline 一起返回——
-   * diff/deploy 响应必须透传，与 cli deploy 语义一致（warnings 不阻断）。
-   */
-  function requirePipeline(name: string): { pipeline: Pipeline; warnings: ValidationIssue[] } {
-    const loaded = loadPipeline(requirePipelineFile(name))
-    if (!loaded.ok) {
-      throw new HttpError(422, loaded.error, { status: 'invalid-dsl', error: loaded.error })
-    }
-    return { pipeline: loaded.pipeline, warnings: loaded.warnings }
-  }
-
   /** 请求体 targets 可选校验：缺省 undefined（= 全部 pipeline.targets），非法形状 400。 */
   function parseTargets(raw: unknown): string[] | undefined {
     if (raw === undefined) return undefined
@@ -368,10 +342,6 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     return raw as string[]
   }
 
-  /** 计划 → DTO：剥离 write 子集，其余原样（files/diffs/counts 供预览 UI）。 */
-  function toPlanDTO(p: DeployPlan): PlanDTO {
-    return { target: p.target, files: p.files, diffs: p.diffs, counts: p.counts }
-  }
 
   // 内置模板目录：canvas 左侧节点面板（agent/skill）与「新建 pipeline」流程
   // （pipeline 模板）的数据源。静态快照，直接返回构建期常量。
@@ -506,7 +476,18 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // statSync().isFile() 过滤目录：同名目录（dir.cf.yaml/）会触发 EISDIR，直接忽略。
   // valid 时附带 nodes/targets（节点数与目标列表，UI 列表卡片展示）；
   // invalid 保持 { file, name, valid } 稀疏形态——键的缺省即"解析失败"信号
-  app.get('/api/pipelines', async () => {
+  const catalogRoots: Parameters<typeof registerManifestCatalog>[1] = req => {
+    const id = (req.query as { projectId?: unknown }).projectId
+    if (id === undefined) return [{ root: activeRoot, id: basename(activeRoot) }]
+    if (typeof id !== 'string') throw new HttpError(400, 'invalid project id')
+    const root = projects.get(id)
+    if (!root) throw new HttpError(404, 'project not found')
+    return [{ root, id }]
+  }
+  registerManifestCatalog(app, catalogRoots)
+  registerManagedRuns(app, req => catalogRoots(req)[0]!)
+
+  app.get('/api/legacy-pipelines', async () => {
     if (!existsSync(pipelinesDir())) return []
     const files = readdirSync(pipelinesDir())
       .filter((f) => f.endsWith('.cf.yaml'))
@@ -531,7 +512,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   // 单个：返回原文与解析出的 name（坏文件时兜底为 URL 名）——UI 编辑器
   // 需要原文与标题分置
-  app.get<{ Params: { name: string } }>('/api/pipelines/:name', async (req) => {
+  app.get<{ Params: { name: string } }>('/api/legacy-pipelines/:name', async (req) => {
     guardName(req.params.name)
     const text = requirePipelineFile(req.params.name)
     const loaded = loadPipeline(text)
@@ -540,161 +521,6 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       name: loaded.ok ? loaded.pipeline.name : req.params.name,
       revision: contentRevision(text),
     }
-  })
-
-  // 保存：先 loadPipeline（YAML 语法 + schema + 图三类全拦）再落盘——
-  // 拒绝把非法 DSL 写进用户项目；盘上永远是合法或原样不变
-  app.put<{ Params: { name: string }; Body: unknown }>('/api/pipelines/:name', async (req) => {
-    guardName(req.params.name)
-    const body = (req.body ?? {}) as { yaml?: unknown; baseRevision?: unknown }
-    if (typeof body.yaml !== 'string') {
-      throw new HttpError(400, 'body must include a string "yaml" field')
-    }
-    if (body.baseRevision !== undefined && typeof body.baseRevision !== 'string') {
-      throw new HttpError(400, 'baseRevision must be a string')
-    }
-    const file = join(pipelinesDir(), `${req.params.name}.cf.yaml`)
-    if (body.baseRevision !== undefined) {
-      const currentYaml = requirePipelineFile(req.params.name)
-      const currentRevision = contentRevision(currentYaml)
-      if (currentRevision !== body.baseRevision) {
-        throw new HttpError(409, 'pipeline revision conflict', {
-          error: 'pipeline revision conflict',
-          revision: currentRevision,
-          yaml: currentYaml,
-        })
-      }
-    }
-    const loaded = loadPipeline(body.yaml)
-    if (!loaded.ok) throw new HttpError(400, loaded.error)
-    // 首次写入（pipelines 目录尚不存在）也能成功——手工新建 pipeline 的入口
-    mkdirSync(pipelinesDir(), { recursive: true })
-    writeFileSync(file, body.yaml)
-    return { ok: true }
-  })
-
-  // 创建：body { name, yaml?, template? }。内容三选一——yaml（原文）/
-  // template（内置模板实例化，name 替换为 body.name）/ 都缺省（最小骨架）；
-  // yaml 与 template 互斥。守卫顺序——name 缺失/非法 400（穿越路径绝不触碰
-  // 文件系统）→ yaml 类型 400 → 互斥 400 → 未知模板 400 → 冲突 409 → DSL
-  // 校验 422 → 一致性 422 → 落盘 201。与 PUT 同纪律：先 loadPipeline 再写盘
-  // （盘上永远是合法 DSL）。yaml 内 name 字段必须与 body.name 一致——文件名
-  // 与 DSL name 永远对齐；template/skeleton 路径的 name 由 body.name 生成，
-  // 天然通过该检查。422 复用 diff/deploy 的 invalid-dsl 判别载荷形状。
-  app.post<{ Body: unknown }>('/api/pipelines', async (req, reply) => {
-    const body = (req.body ?? {}) as { name?: unknown; yaml?: unknown; template?: unknown }
-    if (typeof body.name !== 'string') {
-      throw new HttpError(400, 'body must include a string "name" field')
-    }
-    guardName(body.name)
-    if (body.yaml !== undefined && typeof body.yaml !== 'string') {
-      throw new HttpError(400, 'yaml must be a string')
-    }
-    if (body.yaml !== undefined && body.template !== undefined) {
-      throw new HttpError(400, 'provide either yaml or template, not both')
-    }
-    let text: string
-    if (body.template !== undefined) {
-      if (typeof body.template !== 'string' || !(body.template in BUILTIN_PIPELINES)) {
-        throw new HttpError(400, 'unknown template')
-      }
-      // 深拷贝内置表条目（deep-freeze，克隆体不含冻结对象）并替换 name——
-      // 共享常量绝不被触碰（与 cli init 的 buildPipelineYaml 同一套约定）
-      const pipeline: Pipeline = structuredClone(BUILTIN_PIPELINES[body.template])
-      pipeline.name = body.name
-      text = stringify(pipeline)
-    } else if (typeof body.yaml === 'string') {
-      text = body.yaml
-    } else {
-      text = skeletonYaml(body.name)
-    }
-    const file = join(pipelinesDir(), `${body.name}.cf.yaml`)
-    if (existsSync(file)) throw new HttpError(409, 'pipeline already exists')
-    const loaded = loadPipeline(text)
-    if (!loaded.ok) {
-      throw new HttpError(422, loaded.error, { status: 'invalid-dsl', error: loaded.error })
-    }
-    if (loaded.pipeline.name !== body.name) {
-      const message = 'yaml name does not match "name"'
-      throw new HttpError(422, message, { status: 'invalid-dsl', error: message })
-    }
-    // 首次创建（pipelines 目录尚不存在）也能成功
-    mkdirSync(pipelinesDir(), { recursive: true })
-    writeFileSync(file, text)
-    return reply.code(201).send({ file: `pipelines/${body.name}.cf.yaml`, name: body.name })
-  })
-
-  // 删除：不做回收站（v1）。name 守卫在前；缺失 → 404；同名目录（不可删的
-  // 非法形态）→ 400 而非 EISDIR 500；成功 → 204 无响应体
-  app.delete<{ Params: { name: string } }>('/api/pipelines/:name', async (req, reply) => {
-    guardName(req.params.name)
-    const file = join(pipelinesDir(), `${req.params.name}.cf.yaml`)
-    if (!existsSync(file)) throw new HttpError(404, 'pipeline not found')
-    if (!statSync(file).isFile()) throw new HttpError(400, 'not a file')
-    rmSync(file)
-    return reply.code(204).send()
-  })
-
-  // 校验（DSL-only，只读）：形状 + 图语义；ok:false 也是"校验结论"，200 下发
-  // （请求本身没错）。不含 checkTemplates——模板存在性属 deploy 闸门，
-  // ghost 模板 yaml 必须在此通过。
-  // 草稿校验：body.yaml 为非空字符串时直接校验该文本（画布编辑防抖链路——
-  // 未落盘的草稿也能拿到结论，盘上文件不被触碰）；缺省/空串回退盘上文件
-  // （无请求体的旧契约不变）。yaml 类型非法 → 400。
-  app.post<{ Params: { name: string }; Body: unknown }>('/api/pipelines/:name/validate', async (req) => {
-    guardName(req.params.name)
-    const body = (req.body ?? {}) as { yaml?: unknown }
-    if (body.yaml !== undefined && typeof body.yaml !== 'string') {
-      throw new HttpError(400, 'yaml must be a string')
-    }
-    const text = typeof body.yaml === 'string' && body.yaml !== ''
-      ? body.yaml
-      : requirePipelineFile(req.params.name)
-    const loaded = loadPipeline(text)
-    return loaded.ok ? { ok: true, warnings: loaded.warnings } : { ok: false, error: loaded.error }
-  })
-
-  // 部署预览（只读）：planDeploy 编排 targets 校验 → 模板闸门 → compile + diff，
-  // 零落盘。loader warnings（孤儿节点等非阻断问题）随 200 载荷透传，与 cli
-  // deploy 语义一致。错误状态（invalid-dsl/invalid-targets/missing-templates）
-  // → 422 判别载荷原样下发；planned/unchanged → 200 { plans, warnings }（DTO
-  // 裁剪）。compile 抛错（路径安全闸门等）不经 catch——冒泡至
-  // setErrorHandler → 500 { error }
-  app.post<{ Params: { name: string }; Body: unknown }>('/api/pipelines/:name/diff', async (req, reply) => {
-    guardName(req.params.name)
-    const body = (req.body ?? {}) as { targets?: unknown }
-    const targets = parseTargets(body.targets)
-    const { pipeline, warnings } = requirePipeline(req.params.name)
-    const result = planDeploy(activeRoot, pipeline, targets ?? pipeline.targets)
-    if (result.status === 'planned' || result.status === 'unchanged') {
-      return { plans: result.plans.map(toPlanDTO), warnings, fingerprint: deploymentFingerprint(activeRoot, req.params.name, result.plans) }
-    }
-    return reply.code(422).send(result)
-  })
-
-  // 部署执行（写盘）：REST 无交互确认，前端先 diff 后带 confirm:true 调用；
-  // confirm 缺失/false 一律 400（要求的工作不发生）。planned → executePlans
-  // （唯一写盘入口，覆盖前自动备份）；unchanged → 空结果 + 标记，不重复写盘；
-  // loader warnings 随 200 载荷透传（与 cli deploy 语义一致）。
-  // compile 抛错 → 500 { error }（同 diff）
-  app.post<{ Params: { name: string }; Body: unknown }>('/api/pipelines/:name/deploy', async (req, reply) => {
-    guardName(req.params.name)
-    const body = (req.body ?? {}) as { confirm?: unknown; targets?: unknown; fingerprint?: unknown }
-    if (body.confirm !== true) throw new HttpError(400, 'deploy requires confirm: true')
-    const targets = parseTargets(body.targets)
-    const { pipeline, warnings } = requirePipeline(req.params.name)
-    const result = planDeploy(activeRoot, pipeline, targets ?? pipeline.targets)
-    if ((result.status === 'planned' || result.status === 'unchanged') &&
-        body.fingerprint !== deploymentFingerprint(activeRoot, req.params.name, result.plans)) {
-      throw new HttpError(409, '部署内容已变化，请重新生成预览')
-    }
-    if (result.status === 'planned') {
-      return { results: executePlans(activeRoot, result.plans), warnings }
-    }
-    if (result.status === 'unchanged') {
-      return { results: [], unchanged: true, warnings }
-    }
-    return reply.code(422).send(result)
   })
 
   // —— 技能 CRUD（Plan 6 Task 4，web 技能库的数据面）：全部作用于激活根。

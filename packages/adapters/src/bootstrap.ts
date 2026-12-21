@@ -13,18 +13,18 @@
  *   没有等价的 additionalContext hook，指令文件是其官方注入通道；技能部署/
  *   启停/删除后由 server 调 {@link syncOpencodeBootstrap} 重写段落。
  *
- * 强度模型：全局默认档 off/normal/strict（off = 一键关闭，技能级覆盖也
- * 失效——「关」的语义必须可预测）；技能级 normal/strict 覆盖默认档。
+ * 强度模型：单一全局档 off/normal/strict。
  * strict 措辞对齐 superpowers（1% 适用必须 invoke）；normal 是温和版
  * （任务开始前检查，命中再 invoke）。
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { listLocalSkills, LOCAL_SKILLS_DIR, parseSkillMarkdown } from './templates.js'
 
 export type BootstrapIntensity = 'normal' | 'strict'
 export type BootstrapDefaultIntensity = 'off' | BootstrapIntensity
-export type BootstrapState = { default: BootstrapDefaultIntensity; skills: Record<string, BootstrapIntensity> }
+export type BootstrapState = { default: BootstrapDefaultIntensity }
 export type ResolvedBootstrapSkill = { name: string; description: string; intensity: BootstrapIntensity }
 
 /** 强度状态文件（相对 dataRoot）——与 library.tombstones/disabled 同目录同纪律。 */
@@ -34,47 +34,47 @@ export const BOOTSTRAP_AGENTS_END = '<!-- CAESARFLOW_SKILLS_END -->'
 /** 注入清单上限：引导文本是每会话常驻上下文，必须封顶（超出省略并提示）。 */
 export const MAX_BOOTSTRAP_SKILLS = 20
 
-const DEFAULT_STATE: BootstrapState = { default: 'normal', skills: {} }
+const DEFAULT_STATE: BootstrapState = { default: 'normal' }
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** 读强度状态：缺失/损坏按 `{ default: 'normal', skills: {} }` 兜底（与
- * 墓碑/禁用文件同纪律——状态文件绝不阻断主流程）。 */
+/** Missing or damaged state defaults to normal. Legacy row overrides are ignored. */
 export function readBootstrapState(dataRoot: string): BootstrapState {
   try {
     const raw = JSON.parse(readFileSync(join(dataRoot, BOOTSTRAP_STATE_FILE), 'utf8')) as unknown
-    if (!isObject(raw)) return { ...DEFAULT_STATE, skills: {} }
-    const fallback: BootstrapDefaultIntensity = raw.default === 'off' || raw.default === 'strict' ? raw.default : 'normal'
-    const skills: Record<string, BootstrapIntensity> = {}
-    if (isObject(raw.skills)) {
-      for (const [name, value] of Object.entries(raw.skills)) {
-        if (value === 'normal' || value === 'strict') skills[name] = value
-      }
-    }
-    return { default: fallback, skills }
+    if (!isObject(raw)) return { ...DEFAULT_STATE }
+    const intensity = raw.version === 2 ? raw.intensity : raw.default
+    return { default: intensity === 'off' || intensity === 'strict' ? intensity : 'normal' }
   } catch {
-    return { ...DEFAULT_STATE, skills: {} }
+    return { ...DEFAULT_STATE }
   }
 }
 
 export function writeBootstrapState(dataRoot: string, state: BootstrapState): void {
   mkdirSync(dataRoot, { recursive: true })
-  writeFileSync(join(dataRoot, BOOTSTRAP_STATE_FILE), JSON.stringify(state, null, 2) + '\n', 'utf8')
+  writeBootstrapFile(join(dataRoot, BOOTSTRAP_STATE_FILE), JSON.stringify({ version: 2, intensity: state.default }, null, 2) + '\n')
 }
 
-/**
- * 解析生效强度：技能级覆盖 > 全局默认；default 'off' 直接返回空（全局关
- * 闭语义可预测——不因个别覆盖而复活）。结果按名称排序（注入顺序稳定）。
- */
+function writeBootstrapFile(file: string, text: string): void {
+  const temporary = join(dirname(file), `.bootstrap-${randomUUID()}.tmp`)
+  try {
+    writeFileSync(temporary, text, { encoding: 'utf8', flag: 'wx' })
+    renameSync(temporary, file)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}
+
+/** Apply the global policy in stable name order. */
 export function resolveBootstrapSkills(
   state: BootstrapState,
   deployed: Array<{ name: string; description: string }>,
 ): ResolvedBootstrapSkill[] {
   if (state.default === 'off') return []
   return deployed
-    .map((skill) => ({ ...skill, intensity: state.skills[skill.name] ?? state.default }))
+    .map((skill) => ({ ...skill, intensity: state.default as BootstrapIntensity }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
@@ -189,6 +189,61 @@ export function syncOpencodeBootstrap(options: { home: string; dataRoot: string;
   return { written: true, skills: resolved.length }
 }
 
+export function inspectBootstrap(home: string, dataRoot: string, state: BootstrapState) {
+  const claudeRoot = join(home, '.claude')
+  const openRoot = join(home, '.config', 'opencode')
+  const names = (root: string) => listLocalSkills(root).sort((a, b) => a.localeCompare(b))
+  const read = (file: string) => { try { return readFileSync(file, 'utf8') } catch { return '' } }
+  const agents = read(join(openRoot, 'AGENTS.md')).replace(/\r\n/g, '\n')
+  const start = agents.indexOf(BOOTSTRAP_AGENTS_START)
+  const end = agents.indexOf(BOOTSTRAP_AGENTS_END, Math.max(0, start))
+  const installed = start >= 0 && end >= 0
+  const openNames = names(openRoot)
+  const expected = renderOpencodeAgentsBlock(resolveBootstrapSkills(state, openNames.map(name => ({ name,
+    description: parseSkillMarkdown(read(join(openRoot, 'skills', name, 'SKILL.md')), name).description,
+  }))))
+  const scriptPath = join(dataRoot, 'runtime', 'bootstrap.mjs')
+  const script = read(scriptPath).replace(/\r\n/g, '\n')
+  const claudeInstalled = script !== '' && hasClaudeBootstrap(read(join(claudeRoot, 'settings.json')), scriptPath)
+  return {
+    'claude-code': { names: names(claudeRoot), installed: claudeInstalled, stale: claudeInstalled && script !== BOOTSTRAP_MJS_SOURCE },
+    opencode: { names: openNames, installed, stale: installed && agents.slice(start, end + BOOTSTRAP_AGENTS_END.length) !== expected },
+  }
+}
+
+function hasClaudeBootstrap(text: string, script: string): boolean {
+  try {
+    const settings: unknown = JSON.parse(text)
+    if (!isObject(settings) || settings.disableAllHooks === true || !isObject(settings.hooks)) return false
+    const entries: unknown = settings.hooks.SessionStart
+    if (!Array.isArray(entries)) return false
+    const flag = '--caesarflow:bootstrap'
+    const quoted = `'${script.replace(/'/g, `'"'"'`)}'`
+    return entries.some((entry: unknown) => isObject(entry) && Array.isArray(entry.hooks) && entry.hooks.some((hook: unknown) => {
+      if (!isObject(hook) || hook.type !== 'command' || typeof hook.command !== 'string') return false
+      if (Array.isArray(hook.args)) return hook.args[0] === script && hook.args.includes(flag)
+      return hook.command.endsWith(` ${quoted} ${flag}`) || hook.command.endsWith(` "${script}" ${flag}`)
+    }))
+  } catch {
+    return false
+  }
+}
+
+/** Upgrade an existing owned hook before writing policy versions older hooks cannot read. */
+export function syncClaudeBootstrap(home: string, dataRoot: string): void {
+  const script = join(dataRoot, 'runtime', 'bootstrap.mjs')
+  try {
+    const settings = readFileSync(join(home, '.claude', 'settings.json'), 'utf8')
+    if (!hasClaudeBootstrap(settings, script)) return
+    const current = readFileSync(script, 'utf8').replace(/\r\n/g, '\n')
+    if (current !== BOOTSTRAP_MJS_SOURCE && current.includes('// caesarflow:bootstrap') && !current.includes('(unbound:')) {
+      writeBootstrapFile(script, BOOTSTRAP_MJS_SOURCE)
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
 /** unbind/关闭时移除托管段；文件因此变空则整个删除（bind 前不存在的文件不留残骸）。 */
 export function removeOpencodeBootstrap(options: { home: string }): { written: boolean } {
   const agentsFile = join(options.home, '.config', 'opencode', 'AGENTS.md')
@@ -222,15 +277,10 @@ try {
   const claudeSkillsDir = join(home, '.claude', 'skills')
   const dataRoot = process.env.CAESARFLOW_HOME ?? join(home, '.caesarflow')
   let defaultIntensity = 'normal'
-  const overrides = {}
   try {
     const raw = JSON.parse(readFileSync(join(dataRoot, 'library.intensity.json'), 'utf8'))
-    if (raw && (raw.default === 'off' || raw.default === 'strict' || raw.default === 'normal')) defaultIntensity = raw.default
-    if (raw && raw.skills && typeof raw.skills === 'object' && !Array.isArray(raw.skills)) {
-      for (const [name, value] of Object.entries(raw.skills)) {
-        if (value === 'normal' || value === 'strict') overrides[name] = value
-      }
-    }
+    const intensity = raw?.version === 2 ? raw.intensity : raw?.default
+    if (intensity === 'off' || intensity === 'strict' || intensity === 'normal') defaultIntensity = intensity
   } catch {}
   if (defaultIntensity === 'off' || !existsSync(claudeSkillsDir)) process.exit(0)
 
@@ -261,7 +311,7 @@ try {
         if (first !== undefined) description = first.replace(/^#+\s*/, '').slice(0, 100)
       }
     } catch {}
-    deployed.push({ name: entry.name, description: description.length > 0 ? description : entry.name, intensity: overrides[entry.name] ?? defaultIntensity })
+    deployed.push({ name: entry.name, description: description.length > 0 ? description : entry.name, intensity: defaultIntensity })
   }
   deployed.sort((a, b) => a.name.localeCompare(b.name))
   if (deployed.length === 0) process.exit(0)

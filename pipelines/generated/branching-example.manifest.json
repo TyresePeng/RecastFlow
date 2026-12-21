@@ -1,0 +1,122 @@
+{
+  "ir": {
+    "apiVersion": "caesarflow/v1",
+    "env": [],
+    "inputs": [],
+    "irHash": "516e47bc995a49e951737999d997551d8521b875c1e18b2f53c30a70fdcc0df8",
+    "maxParallel": 1,
+    "name": "branching-example",
+    "scopes": {},
+    "top": {
+      "edges": [
+        {
+          "from": "verify",
+          "to": "review",
+          "when": "on-success"
+        },
+        {
+          "from": "verify",
+          "label": "检查失败原因",
+          "to": "inspect-failure",
+          "when": "on-failure"
+        }
+      ],
+      "nodes": [
+        {
+          "continueOnError": false,
+          "deps": [],
+          "executor": "agent",
+          "id": "verify",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "template": "verifier"
+          },
+          "verify": []
+        },
+        {
+          "continueOnError": false,
+          "deps": [
+            "verify"
+          ],
+          "executor": "agent",
+          "id": "review",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "template": "reviewer"
+          },
+          "verify": []
+        },
+        {
+          "continueOnError": false,
+          "deps": [
+            "verify"
+          ],
+          "executor": "gate",
+          "id": "inspect-failure",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "mode": "human"
+          },
+          "verify": []
+        }
+      ]
+    },
+    "verify": []
+  },
+  "manifestHash": "49106f48fbae33bbc02894152afced90600c36a42002f68d44fb92d2641e4285",
+  "manifestVersion": "recastflow.pipeline/v1",
+  "pipeline": {
+    "apiVersion": "caesarflow/v1",
+    "description": "验证成功后审查，失败时请人工确认",
+    "edges": [
+      {
+        "from": "verify",
+        "to": "review",
+        "when": "on-success"
+      },
+      {
+        "from": "verify",
+        "label": "检查失败原因",
+        "to": "inspect-failure",
+        "when": "on-failure"
+      }
+    ],
+    "name": "branching-example",
+    "nodes": [
+      {
+        "id": "verify",
+        "template": "verifier",
+        "type": "agent"
+      },
+      {
+        "id": "review",
+        "template": "reviewer",
+        "type": "agent"
+      },
+      {
+        "id": "inspect-failure",
+        "mode": "human",
+        "type": "gate"
+      }
+    ],
+    "targets": [
+      "claude-code",
+      "opencode"
+    ]
+  }
+}

@@ -43,22 +43,22 @@ function describe(e: unknown): string {
 
 async function loadOverview(): Promise<void> {
   loadError.value = null
+  try { globalScope.value = (await getHealth())?.scope === 'global' } catch { /* overview remains available */ }
   try {
     projects.value = await listProjects()
   } catch (e) {
     loadError.value = describe(e)
   }
   try {
-    pipelines.value = await listPipelines()
+    pipelines.value = globalScope.value
+      ? (await Promise.all(projects.value.map(project => listPipelines({ projectId: project.id })))).flat()
+      : await listPipelines()
     pipelineLoadFailed.value = false
   } catch {
     pipelineLoadFailed.value = true
   }
 }
 onMounted(loadOverview)
-onMounted(async () => {
-  try { globalScope.value = (await getHealth())?.scope === 'global' } catch { /* overview remains available */ }
-})
 const overviewError = computed(() => loadError.value ?? (error.value === null ? null : describe(error.value)))
 
 // —— 派生计数 ——
@@ -111,7 +111,7 @@ const needsOnboarding = computed(() => sessions.value.length === 0)
         <circle cx="247" cy="126" r="4" /><circle cx="325" cy="78" r="7" /><circle cx="347" cy="126" r="4" />
       </svg>
       <div><p class="cf-eyebrow">工作台</p><h1>运行概览</h1><p>关注正在进行的工作，快速找到需要处理的会话。</p></div>
-      <div class="cf-actions"><span data-testid="overview-live" class="stream">{{ live ? '● 实时更新' : '○ 非实时' }}</span><RouterLink v-if="globalScope" data-testid="overview-token-link" class="cf-button" to="/sessions?tab=tokens">查看 Token 消耗</RouterLink><RouterLink class="cf-button cf-button--primary" to="/pipelines?new=1">＋ 新建流水线</RouterLink></div>
+      <div class="cf-actions"><span data-testid="overview-live" class="stream">{{ live ? '● 实时更新' : '○ 非实时' }}</span><RouterLink v-if="globalScope" data-testid="overview-token-link" class="cf-button" to="/sessions?tab=tokens">查看 Token 消耗</RouterLink><RouterLink class="cf-button cf-button--primary" to="/pipelines">查看流水线</RouterLink></div>
     </header>
     <div v-if="overviewError !== null" data-testid="overview-load-error" class="error-bar cf-list-meta" role="alert"><span>{{ overviewError }}</span><a class="cf-button" href="/">重新加载</a></div>
 

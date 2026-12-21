@@ -15,7 +15,7 @@
  */
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, createSkill, deleteSkill, deployOneSkill, deploySkills, discoverGitHubSkills, getBootstrapSettings, getSkill, importGitHubSkills, listSkills, updateBootstrapDefault, updateSkill, updateSkillCategory, updateSkillEnabled, updateSkillIntensity, type SkillDetail, type SkillSummary } from '../lib/api'
+import { ApiError, createSkill, deleteSkill, deployOneSkill, deploySkills, discoverGitHubSkills, getBootstrapSettings, getSkill, importGitHubSkills, listSkills, updateBootstrapDefault, updateSkill, updateSkillCategory, updateSkillEnabled, type SkillDetail, type SkillSummary } from '../lib/api'
 import Skills from './Skills.vue'
 
 enableAutoUnmount(afterEach)
@@ -33,7 +33,6 @@ vi.mock('../lib/api', async importOriginal => ({
   deployOneSkill: vi.fn(),
   getBootstrapSettings: vi.fn(),
   updateBootstrapDefault: vi.fn(),
-  updateSkillIntensity: vi.fn(),
   discoverGitHubSkills: vi.fn(),
   importGitHubSkills: vi.fn(),
 }))
@@ -53,7 +52,7 @@ const TWO_LOCAL: SkillSummary[] = [
  * intensity 齐备——分类动态聚合、来源三桶（内置/手动/导入）、仓库与强度
  * 筛选都靠它。 */
 const FILTER_SKILLS: SkillSummary[] = [
-  { name: 'alpha', source: 'local', description: 'local alpha skill', enabled: true, category: 'testing', intensity: 'strict' },
+  { name: 'alpha', source: 'local', description: 'local alpha skill', enabled: true, category: 'testing' },
   { name: 'beta', source: 'local', description: 'local beta skill', enabled: false },
   {
     name: 'imported-one', source: 'local', description: 'from github', enabled: true, category: 'testing',
@@ -118,7 +117,6 @@ beforeEach(() => {
   })
   vi.mocked(getBootstrapSettings).mockReset().mockResolvedValue({ default: 'normal' })
   vi.mocked(updateBootstrapDefault).mockReset().mockImplementation(async (value: 'off' | 'normal' | 'strict') => ({ ok: true as const, default: value }))
-  vi.mocked(updateSkillIntensity).mockReset().mockImplementation(async (name: string, intensity: 'normal' | 'strict') => ({ ok: true as const, name, intensity }))
   vi.mocked(discoverGitHubSkills).mockReset().mockResolvedValue({
     repo: { owner: 'owner', repo: 'repo' },
     ref: 'main',
@@ -155,7 +153,7 @@ describe('Skills', () => {
     const wrapper = await mountSkills()
     expect(wrapper.find('[data-testid="skills-table"]').exists()).toBe(true)
     const headers = wrapper.findAll('th').map(th => th.text())
-    expect(headers).toEqual(['', '名称', '分类', '来源', '仓库', '已导入', '强度', '描述', '内容', '操作'])
+    expect(headers).toEqual(['', '名称', '分类', '来源', '仓库', '已导入', '描述', '内容', '操作'])
     const rows = wrapper.findAll('[data-testid="skill-card"]')
     // 内容列展示 preview；本地行带编辑/开关/删除三枚按钮
     expect(rows[0]?.text()).toContain('alpha body first line')
@@ -456,25 +454,19 @@ describe('Skills', () => {
     expect(wrapper.findAll('[data-testid="skill-card"]')[0]?.find('[data-testid="skill-disabled-badge"]').exists()).toBe(false)
   })
 
-  it('toggles bootstrap intensity per row: PATCH intensity sent, chip label flips, builtin rows have no chip', async () => {
+  it('shows target-specific deployment and injection facts without a row policy control', async () => {
+    vi.mocked(listSkills).mockResolvedValue(SKILLS.map(s => s.name !== 'alpha' ? s : {
+      ...s,
+      deployment: [
+        { target: 'opencode', artifact: 'current', injection: 'omitted-by-limit' },
+        { target: 'claude-code', artifact: 'stale', injection: 'channel-unavailable' },
+      ],
+    }))
     const wrapper = await mountSkills()
-    const rows = wrapper.findAll('[data-testid="skill-card"]')
-    // 本地行有强度 chip（缺省温和）；内置行没有（不部署，强度无意义）
-    const chip = rows[0]?.find('[data-testid="skill-intensity"]')
-    expect(chip?.exists()).toBe(true)
-    expect(chip?.text()).toBe('温和')
-    expect(rows[1]?.find('[data-testid="skill-intensity"]').exists()).toBe(false)
-    // 点击 → PATCH { intensity: 'strict' } → chip 变「严格」+ is-strict
-    await chip?.trigger('click')
-    await flushPromises()
-    expect(vi.mocked(updateSkillIntensity)).toHaveBeenCalledWith('alpha', 'strict')
-    expect(chip?.text()).toBe('严格')
-    expect(chip?.classes()).toContain('is-strict')
-    // 再点一次 → 回到温和
-    await chip?.trigger('click')
-    await flushPromises()
-    expect(vi.mocked(updateSkillIntensity)).toHaveBeenLastCalledWith('alpha', 'normal')
-    expect(chip?.text()).toBe('温和')
+    const row = wrapper.get('[data-testid="skill-card"]')
+    expect(row.text()).toContain('opencode · current · omitted-by-limit')
+    expect(row.text()).toContain('claude-code · stale · channel-unavailable')
+    expect(row.find('[data-testid="skill-intensity"]').exists()).toBe(false)
   })
 
   it('manages the global bootstrap default in the deploy panel (three options, PATCH on switch)', async () => {
@@ -867,12 +859,9 @@ describe('Skills', () => {
     expect(rows[0]?.find('.imported-cell .hint').text()).toBe('—')
     expect(rows[3]?.find('.repo-cell .hint').text()).toBe('—')
     expect(rows[3]?.find('.imported-cell .hint').text()).toBe('—')
-    // 强度列：alpha 严格 chip；内置行显示 —（无 chip）
-    expect(rows[0]?.find('[data-testid="skill-intensity"]').text()).toBe('严格')
-    expect(rows[3]?.find('[data-testid="skill-intensity"]').exists()).toBe(false)
   })
 
-  it('filters rows by repo (from origin) and by bootstrap intensity', async () => {
+  it('filters rows by repo (from origin)', async () => {
     vi.mocked(listSkills).mockReset().mockResolvedValue(FILTER_SKILLS.map(s => ({ ...s })))
     const wrapper = await mountSkills()
     // 仓库 chip 动态聚合：全部 / obra/superpowers
@@ -883,20 +872,7 @@ describe('Skills', () => {
     const rows = wrapper.findAll('[data-testid="skill-card"]')
     expect(rows).toHaveLength(1)
     expect(rows[0]?.text()).toContain('imported-one')
-    // 强度筛选：严格 → alpha（fixture 唯一 strict）；温和 → 其余
-    const pickIntensity = (value: string) =>
-      wrapper.findAll('[data-testid="skill-filter-intensity"]').find(c => c.attributes('data-value') === value)
-    await pickIntensity('strict')?.trigger('click')
-    // 仓库×强度 AND：imported-one 温和 → 无命中空态
-    expect(wrapper.find('[data-testid="skills-filter-empty"]').exists()).toBe(true)
-    const pickRepo = (value: string) =>
-      wrapper.findAll('[data-testid="skill-filter-repo"]').find(c => c.attributes('data-value') === value)
-    await pickRepo('all')?.trigger('click')
-    expect(wrapper.findAll('[data-testid="skill-card"]')).toHaveLength(1)
-    await pickIntensity('normal')?.trigger('click')
-    // beta / imported-one / git-workflow 缺省温和（server 缺省档 normal）
-    expect(wrapper.findAll('[data-testid="skill-card"]')).toHaveLength(3)
-    await pickIntensity('all')?.trigger('click')
+    await repoChips.find(c => c.text() === '全部')?.trigger('click')
     expect(wrapper.findAll('[data-testid="skill-card"]')).toHaveLength(4)
   })
 

@@ -224,4 +224,18 @@ describe('global service lifecycle', () => {
     expect((await fetch(`http://127.0.0.1:${port}/api/token-usage?days=7`)).status).toBe(200)
     expect(await ensureGlobalService(options)).toEqual(runtime)
   })
+
+  it('honors an identity-matched stop request in a real detached service', { timeout: 15_000 }, async () => {
+    const runtime = await ensureGlobalService({ dataRoot })
+    spawnedPids.add(runtime.pid)
+    expect(runtime.gracefulStop).toBe(true)
+    const request = join(dataRoot, 'server.stop.json')
+    writeFileSync(request, JSON.stringify({ pid: runtime.pid, startedAt: runtime.startedAt }))
+    await poll(() => !alive(runtime.pid))
+    spawnedPids.delete(runtime.pid)
+    const paths = globalServicePaths(dataRoot)
+    expect(existsSync(paths.runtime)).toBe(false)
+    expect(existsSync(paths.lock)).toBe(false)
+    expect(existsSync(request)).toBe(false)
+  })
 })

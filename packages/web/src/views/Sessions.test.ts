@@ -1,18 +1,8 @@
-/**
- * Sessions 运行视图组件测试：api client 全 mock（保留真实 ApiError）、
- * EventSource 以 stubGlobal 注入 mock 类（composable 缺省参数读
- * window.EventSource）、memory history + push spy（固化跳画布断言）。
- * 覆盖列表渲染/过滤、详情只读画布节点数、nodeStates → 状态 class 映射、
- * SSE 帧驱动状态变化、事件时间线渲染与展开、pipeline 缺失/DSL 失效降级
- * banner、观察流画布与节点过滤联动、固化为流程（按钮可见性/面板交互/
- * 载荷/跳转/409 错误条 + confirm 在途切会话不跳转的迟到守卫）。
- */
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
-import { createMemoryHistory, createRouter, type Router } from 'vue-router'
-import { ApiError, createPipeline, getHealth, getPipeline, getTokenUsage, listPipelines, listProjects, listSessions, type PipelineDetail, type PipelineSummary, type SessionSummary } from '../lib/api'
-import { captureToPipeline } from '@recastflow/core'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { getHealth, getPipelineManifest, getTokenUsage, listPipelines, listProjects, listSessions, type PipelineSummary, type SessionSummary } from '../lib/api'
 import type { SessionRun } from '@recastflow/core'
 import { useToast } from '../composables/useToast'
 import Sessions from './Sessions.vue'
@@ -25,16 +15,8 @@ vi.mock('../lib/api', async importOriginal => ({
   getTokenUsage: vi.fn(),
   listProjects: vi.fn(),
   listPipelines: vi.fn(),
-  getPipeline: vi.fn(),
-  createPipeline: vi.fn(),
+  getPipelineManifest: vi.fn(),
 }))
-
-// Vue Flow 在 jsdom 下依赖 ResizeObserver（jsdom 未实现）——桩掉尺寸观测
-window.ResizeObserver = window.ResizeObserver ?? class {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
 
 /** EventSource 桩：记录实例，测试手动触发 open/frame。 */
 class MockEventSource {
@@ -90,36 +72,6 @@ const RUN2: SessionRun = {
   ],
 }
 
-const DEMO_YAML = [
-  'apiVersion: caesarflow/v1',
-  'name: demo',
-  'targets: [claude-code]',
-  'nodes:',
-  '  - id: a',
-  '    type: agent',
-  '    template: spec-writer',
-  '  - id: b',
-  '    type: command',
-  '    command: echo hi',
-  'edges:',
-  '  - [a, b]',
-].join('\n')
-
-const OTHER_YAML = [
-  'apiVersion: caesarflow/v1',
-  'name: other',
-  'targets: [claude-code]',
-  'nodes:',
-  '  - id: only',
-  '    type: gate',
-  '    mode: human',
-].join('\n')
-
-const DETAILS: Record<string, PipelineDetail> = {
-  demo: { yaml: DEMO_YAML, name: 'demo' },
-  other: { yaml: OTHER_YAML, name: 'other' },
-}
-
 /** hook 来源会话的 run：无 session_start（pipeline/cli 为空），事件只有节点启停。 */
 const HOOK_RUN: SessionRun = {
   id: 'hook-1',
@@ -137,39 +89,6 @@ const HOOK_SUMMARY: SessionSummary = {
 /** 观察会话（Plan 6）：pipeline ''，tool 事件 + 两个 subagent 节点首现。 */
 const OBSERVE_SUMMARY: SessionSummary = {
   id: 'obs-1', pipeline: '', cli: 'claude-code', startedAt: T2, nodeStates: { research: 'done', implement: 'running' },
-}
-
-/** 节点名含空格的观察会话（固化警告展示用）：capture 会 sanitize 并告警。 */
-const OBSERVE_SANITIZE_SUMMARY: SessionSummary = {
-  id: 'obs-san', pipeline: '', cli: 'claude-code', startedAt: T2, nodeStates: {},
-}
-
-const OBSERVE_SANITIZE_RUN: SessionRun = {
-  id: 'obs-san',
-  pipeline: '',
-  cli: 'claude-code',
-  startedAt: T2,
-  nodeStates: {},
-  events: [
-    { ts: T2, event: 'session_start', pipeline: '', cli: 'claude-code' },
-    { ts: T2 + 100, event: 'node_start', node: 'Review Code' },
-  ],
-}
-
-/** 大写/下划线混合的会话 id（合法 [A-Za-z0-9_-]）：建议名 sanitize 钉死用。 */
-const OBSERVE_UPPER_SUMMARY: SessionSummary = {
-  id: 'OBS1_ABCXYZ9', pipeline: '', cli: 'opencode', startedAt: T1, nodeStates: {},
-}
-
-const OBSERVE_UPPER_RUN: SessionRun = {
-  id: 'OBS1_ABCXYZ9',
-  pipeline: '',
-  cli: 'opencode',
-  startedAt: T1,
-  nodeStates: {},
-  events: [
-    { ts: T1, event: 'session_start', pipeline: '', cli: 'opencode' },
-  ],
 }
 
 /** >200 条的观察会话（session_start + node_start/done + 210 条 tool_start）：
@@ -242,29 +161,6 @@ const BIG_RUN1: SessionRun = {
   })),
 }
 
-/** feature-dev 同构 yaml（节点含 implement）——推断命中目标。 */
-const FEATURE_YAML = [
-  'apiVersion: caesarflow/v1',
-  'name: feature-dev',
-  'targets: [claude-code]',
-  'nodes:',
-  '  - id: implement',
-  '    type: agent',
-  '    template: task-implementer',
-  '  - id: review',
-  '    type: gate',
-  '    mode: human',
-  'edges:',
-  '  - [implement, review]',
-].join('\n')
-
-/** 同样含 implement 节点的第二个 pipeline——制造多候选歧义。 */
-const FEATURE2_YAML = FEATURE_YAML.replace('name: feature-dev', 'name: feature-dev-2')
-
-const FEATURE_DETAILS: Record<string, PipelineDetail> = {
-  'feature-dev': { yaml: FEATURE_YAML, name: 'feature-dev' },
-}
-
 const PIPELINE_SUMMARIES: PipelineSummary[] = [
   { file: 'feature-dev.cf.yaml', name: 'feature-dev', valid: true, nodes: 2, targets: ['claude-code'] },
 ]
@@ -276,8 +172,8 @@ beforeEach(() => {
   MockEventSource.instances = []
   vi.stubGlobal('EventSource', MockEventSource)
   vi.mocked(listSessions).mockReset().mockResolvedValue(SUMMARIES)
-  vi.mocked(getPipeline).mockReset().mockImplementation(async (name: string) => DETAILS[name] as PipelineDetail)
-  vi.mocked(createPipeline).mockReset().mockResolvedValue({ file: 'pipelines/draft.cf.yaml', name: 'draft' })
+  vi.mocked(listPipelines).mockReset()
+  vi.mocked(getPipelineManifest).mockReset()
 })
 
 afterEach(() => {
@@ -285,28 +181,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** mountSessions 建立的 router push spy（模块级持有，供跳转断言）。类型从
- * Router['push'] 推导——与 spyOn 产物逐字一致（裸 MockInstance 默认签名
- * 的参数逆变与 push 的具体参数类型不兼容）。 */
-let pushSpy: MockInstance<Router['push']> | undefined
-
 async function mountSessions() {
-  // Sessions 的详情选中以路由参数为唯一事实源（/sessions/:id 深链契约）——
-  // memory history + call-through push spy：点行真导航到详情路由（组件复用，
-  // 路由参数驱动 selectedId），同时保留 push 调用断言能力
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [
-      { path: '/', component: Blank },
-      { path: '/pipelines/:name', component: Blank },
-      { path: '/sessions', component: Sessions },
-      { path: '/sessions/:id', component: Sessions },
-    ],
-  })
-  pushSpy = vi.spyOn(router, 'push')
-  const wrapper = mount(Sessions, { global: { plugins: [router] } })
-  await flushPromises()
-  return wrapper
+  return mountSessionsAt('/sessions')
 }
 
 /** 深链挂载：先 push 详情路由再挂载组件（模拟浏览器直达 /sessions/:id）。 */
@@ -320,7 +196,6 @@ async function mountSessionsAt(path: string): Promise<VueWrapper> {
       { path: '/sessions/:id', component: Sessions },
     ],
   })
-  pushSpy = vi.spyOn(router, 'push')
   await router.push(path)
   const wrapper = mount(Sessions, { global: { plugins: [router] } })
   await flushPromises()
@@ -513,30 +388,29 @@ describe('Sessions', () => {
     expect(wrapper.findAll('[data-testid="session-row"]')).toHaveLength(2)
   })
 
-  it('opens a read-only canvas with status classes mapped from nodeStates', async () => {
+  it('labels historical attribution and shows the recorded agents without requesting a pipeline graph', async () => {
     const wrapper = await mountSessions()
     await openSession(wrapper, 'run-2', RUN2)
-    expect(vi.mocked(getPipeline)).toHaveBeenCalledWith('demo')
+    expect(vi.mocked(getPipelineManifest)).not.toHaveBeenCalled()
+    expect(vi.mocked(listPipelines)).not.toHaveBeenCalled()
     expect(MockEventSource.instances[1]?.url).toBe('/api/sessions/run-2/stream?delta=1') // [0] 是列表流
-    const nodes = wrapper.findAll('[data-testid="cf-node"]')
-    expect(nodes).toHaveLength(2)
-    expect(nodes[0]?.classes()).toContain('status-done')
-    expect(nodes[1]?.classes()).toContain('status-running')
+    const facts = wrapper.get('[data-testid="session-relationships"]')
+    expect(facts.text()).toContain('历史记录声明的流水线：demo')
+    expect(facts.findAll('button').map(button => button.text())).toEqual(['a', 'b'])
+    expect(wrapper.find('[data-testid="cf-node"]').exists()).toBe(false)
     const summary = wrapper.find('[data-testid="session-summary"]')
     expect(summary.text()).toContain('1 完成')
     expect(summary.text()).toContain('1 运行中')
     expect(wrapper.find('[data-testid="session-degraded"]').exists()).toBe(false)
   })
 
-  it('applies live SSE frames to node classes and the header summary', async () => {
+  it('updates recorded status counts and timeline from live SSE frames', async () => {
     const wrapper = await mountSessions()
     await openSession(wrapper, 'run-2', RUN2)
     const es = MockEventSource.instances[1] // [0] 是挂载即建的全局列表流
     es?.emitFrame({ ...RUN2, nodeStates: { a: 'running', b: 'blocked' }, events: [...RUN2.events, { ts: T2 + 4_000, event: 'gate_wait', node: 'b' }] })
     await flushPromises()
-    const nodes = wrapper.findAll('[data-testid="cf-node"]')
-    expect(nodes[0]?.classes()).toContain('status-running')
-    expect(nodes[1]?.classes()).toContain('status-blocked')
+    expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(5)
     const summary = wrapper.find('[data-testid="session-summary"]')
     expect(summary.text()).toContain('1 阻塞')
     expect(summary.text()).toContain('0 完成')
@@ -561,120 +435,31 @@ describe('Sessions', () => {
     expect(wrapper.find('[data-testid="event-json"]').exists()).toBe(false)
   })
 
-  it('degrades to timeline-only with a banner when the pipeline is missing', async () => {
-    const wrapper = await mountSessions()
-    vi.mocked(getPipeline).mockRejectedValue(new ApiError(404, 'pipeline not found'))
-    await openSession(wrapper, 'run-2', RUN2)
-    expect(wrapper.find('[data-testid="session-degraded"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="session-degraded"]').text()).toContain('pipeline not found')
-    expect(wrapper.findAll('[data-testid="cf-node"]')).toHaveLength(0)
-    // 时间线仍可用（数据来自 SSE 帧）
-    expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(4)
-  })
-
-  it('degrades when the pipeline yaml fails to load (broken DSL)', async () => {
-    const wrapper = await mountSessions()
-    vi.mocked(getPipeline).mockResolvedValue({ yaml: 'foo: [unclosed', name: 'demo' })
-    await openSession(wrapper, 'run-2', RUN2)
-    expect(wrapper.find('[data-testid="session-degraded"]').exists()).toBe(true)
-    expect(wrapper.findAll('[data-testid="cf-node"]')).toHaveLength(0)
-  })
-
-  it('uses the other pipeline DSL when a different session is opened', async () => {
-    const wrapper = await mountSessions()
-    const row = wrapper.findAll('[data-testid="session-row"]').find(el => el.text().includes('run-1'))
-    await row?.trigger('click')
-    await flushPromises()
-    expect(vi.mocked(getPipeline)).toHaveBeenCalledWith('other')
-    MockEventSource.instances[1]?.emitOpen() // [0] 是挂载即建的全局列表流
-    MockEventSource.instances[1]?.emitFrame({
-      id: 'run-1', pipeline: 'other', cli: null, startedAt: T1, nodeStates: { only: 'failed' }, events: [],
-    })
-    await flushPromises()
-    expect(wrapper.findAll('[data-testid="cf-node"]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-testid="cf-node"]')[0]?.classes()).toContain('status-failed')
-  })
-
-  it('infers the pipeline from node names when the session has no attribution (hook source)', async () => {
+  it('keeps attribution unknown when an agent label matches a pipeline node', async () => {
     vi.mocked(listSessions).mockResolvedValue([HOOK_SUMMARY])
     vi.mocked(listPipelines).mockResolvedValue(PIPELINE_SUMMARIES)
-    vi.mocked(getPipeline).mockReset().mockImplementation(async (name: string) =>
-      DETAILS[name] ?? FEATURE_DETAILS[name] as PipelineDetail)
     const wrapper = await mountSessions()
     await openSession(wrapper, 'hook-1', HOOK_RUN)
-    // 反推命中 feature-dev → 画布渲染（而非降级时间线）
-    expect(vi.mocked(getPipeline)).toHaveBeenCalledWith('feature-dev')
-    expect(wrapper.find('[data-testid="session-canvas"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="inferred-hint"]').text()).toContain('feature-dev')
-    const nodes = wrapper.findAll('[data-testid="cf-node"]')
-    expect(nodes).toHaveLength(2)
-    expect(nodes[0]?.classes()).toContain('status-running')
-    expect(wrapper.find('[data-testid="session-degraded"]').exists()).toBe(false)
+    expect(vi.mocked(getPipelineManifest)).not.toHaveBeenCalled()
+    expect(vi.mocked(listPipelines)).not.toHaveBeenCalled()
+    const facts = wrapper.get('[data-testid="session-relationships"]')
+    expect(facts.findAll('button').map(button => button.text())).toEqual(['implement'])
+    expect(facts.text()).not.toContain('feature-dev')
+    expect(wrapper.find('[data-testid="capture-button"]').exists()).toBe(false)
   })
 
-  it('falls back to the observe canvas when node names match multiple pipelines (ambiguous)', async () => {
-    vi.mocked(listSessions).mockResolvedValue([HOOK_SUMMARY])
-    vi.mocked(listPipelines).mockResolvedValue([
-      ...PIPELINE_SUMMARIES,
-      { file: 'feature-dev-2.cf.yaml', name: 'feature-dev-2', valid: true, nodes: 2, targets: ['claude-code'] },
-    ])
-    vi.mocked(getPipeline).mockReset().mockImplementation(async (name: string) =>
-      DETAILS[name] ?? FEATURE_DETAILS[name] ?? ({ yaml: FEATURE2_YAML, name } as PipelineDetail))
-    const wrapper = await mountSessions()
-    await openSession(wrapper, 'hook-1', HOOK_RUN)
-    // 两个候选都含 implement 节点 → 唯一命中失败 → 观察流画布兜底（时间线-only 升级）
-    expect(wrapper.find('[data-testid="session-canvas"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="observe-canvas"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="session-degraded"]').exists()).toBe(false)
-    // 时间线仍可用
-    expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(1)
-  })
-
-  it('renders the observe canvas for observer sessions with status classes', async () => {
-    vi.mocked(listSessions).mockResolvedValue([OBSERVE_SUMMARY])
-    vi.mocked(listPipelines).mockResolvedValue([]) // 无 pipeline 可反推 → 观察流画布
-    const wrapper = await mountSessions()
-    await openSession(wrapper, 'obs-1', OBSERVE_RUN)
-    const wrap = wrapper.find('[data-testid="observe-canvas"]')
-    expect(wrap.exists()).toBe(true)
-    expect(wrap.text()).toContain('观察到的流程')
-    expect(wrapper.find('[data-testid="session-degraded"]').exists()).toBe(false)
-    const nodes = wrapper.findAll('[data-testid="cf-node"]')
-    expect(nodes).toHaveLength(3) // main + research + implement（首现链）
-    // main 无节点状态 → pending 灰；其余来自 nodeStates
-    expect(nodes[0]?.classes()).toContain('status-pending')
-    expect(nodes[1]?.classes()).toContain('status-done')
-    expect(nodes[2]?.classes()).toContain('status-running')
-    // DSL 画布不渲染（互斥）
-    expect(wrapper.find('[data-testid="session-canvas"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="inferred-hint"]').exists()).toBe(false)
-  })
-
-  it('filters the timeline by the clicked observe node', async () => {
+  it('filters by a recorded agent label without assigning unowned tools to a synthetic agent', async () => {
     vi.mocked(listSessions).mockResolvedValue([OBSERVE_SUMMARY])
     vi.mocked(listPipelines).mockResolvedValue([])
     const wrapper = await mountSessions()
     await openSession(wrapper, 'obs-1', OBSERVE_RUN)
-    const nodes = wrapper.findAll('[data-testid="cf-node"]')
-    // 点击 agent 节点 research → 时间线只剩该节点的事件
-    await nodes[1]!.trigger('click')
-    let rows = wrapper.findAll('[data-testid="timeline-row"]')
+    const agents = wrapper.get('[data-testid="session-relationships"]').findAll('button')
+    expect(agents.map(agent => agent.text())).toEqual(['research', 'implement'])
+    await agents[0]!.trigger('click')
+    const rows = wrapper.findAll('[data-testid="timeline-row"]')
     expect(rows).toHaveLength(1)
     expect(rows[0]?.text()).toContain('research')
     expect(wrapper.find('[data-testid="timeline-filter"]').text()).toContain('research')
-    // 点击 main → tool 事件可见（hooks v2 的 tool 事件无 subagent 归属，全归 main）
-    await nodes[0]!.trigger('click')
-    rows = wrapper.findAll('[data-testid="timeline-row"]')
-    expect(rows).toHaveLength(4) // Read/Bash/Write 的 tool_start + Read 的 tool_done
-    expect(rows[0]?.find('[data-testid="event-badge"]').text()).toBe('开始')
-    expect(wrapper.find('[data-testid="timeline-filter"]').text()).toContain('main')
-    // 再次点击 main → 清除过滤，全量时间线恢复
-    await nodes[0]!.trigger('click')
-    expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(7)
-    expect(wrapper.find('[data-testid="timeline-filter"]').exists()).toBe(false)
-    // 过滤条上的清除按钮同样生效
-    await nodes[1]!.trigger('click')
-    expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(1)
     await wrapper.find('[data-testid="timeline-filter-clear"]').trigger('click')
     expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(7)
   })
@@ -687,20 +472,10 @@ describe('Sessions', () => {
     const wrapper = await mountSessions()
     await openSession(wrapper, 'obs-big', OBSERVE_BIG)
     // 无过滤：213 条 → 提示显示全量计数
-    let notice = wrapper.find('[data-testid="timeline-truncated"]')
+    const notice = wrapper.find('[data-testid="timeline-truncated"]')
     expect(notice.text()).toContain('共 213 条事件')
     expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(200)
-    // 过滤到 main（210 条 tool 事件）：提示计数切换为过滤后数量，窗口取
-    // 过滤集合的末尾 200 条（末行是最后一条 tool 事件）
-    const nodes = wrapper.findAll('[data-testid="cf-node"]')
-    await nodes[0]!.trigger('click')
-    notice = wrapper.find('[data-testid="timeline-truncated"]')
-    expect(notice.text()).toContain('共 210 条事件')
-    const filteredRows = wrapper.findAll('[data-testid="timeline-row"]')
-    expect(filteredRows).toHaveLength(200)
-    expect(filteredRows[199]?.text()).toContain('cmd-209')
-    // 过滤到 agent-a（仅 node_start/node_done 两条）：远低于上限，提示消失
-    await nodes[1]!.trigger('click')
+    await wrapper.get('[data-testid="session-relationships"] button').trigger('click')
     expect(wrapper.find('[data-testid="timeline-truncated"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(2)
   })
@@ -716,24 +491,13 @@ describe('Sessions', () => {
     const rows = () => wrapper.findAll('[data-testid="timeline-row"]')
     await rows()[1]!.trigger('click')
     expect(rows()[1]!.find('[data-testid="event-json"]').text()).toContain('src/a.ts')
-    const nodes = wrapper.findAll('[data-testid="cf-node"]')
+    const research = wrapper.get('[data-testid="session-relationships"] button')
     // 过滤到 research（绝对索引 4）→ Read 行被隐藏，research 行未展开
-    await nodes[1]!.trigger('click')
+    await research.trigger('click')
     const filtered = rows()
     expect(filtered).toHaveLength(1)
     expect(filtered[0]!.find('[data-testid="event-json"]').exists()).toBe(false)
-    // 过滤到 main（tool 事件集合）→ Read 行（绝对索引 1）重新可见且展开
-    // 内容不错位（仍在 Read 事件上，未漂移到 Bash 等别的行）
-    await nodes[0]!.trigger('click')
-    const mainRows = rows()
-    expect(mainRows).toHaveLength(4)
-    expect(mainRows[0]!.find('[data-testid="event-json"]').exists()).toBe(true)
-    expect(mainRows[0]!.find('[data-testid="event-json"]').text()).toContain('src/a.ts')
-    for (let i = 1; i < mainRows.length; i++) {
-      expect(mainRows[i]!.find('[data-testid="event-json"]').exists()).toBe(false)
-    }
-    // 清除过滤 → 展开状态跨过滤切换保留
-    await nodes[0]!.trigger('click')
+    await research.trigger('click')
     expect(rows()[1]!.find('[data-testid="event-json"]').text()).toContain('src/a.ts')
   })
 
@@ -940,155 +704,6 @@ describe('Sessions', () => {
     expect(wrapper.find('[data-testid="timeline-truncated"]').exists()).toBe(true)
   })
 
-  it('ignores a stale pipeline load when the user switches sessions mid-flight', async () => {
-    const wrapper = await mountSessions()
-    let resolveDemo: (v: PipelineDetail) => void = () => {}
-    vi.mocked(getPipeline).mockReset().mockImplementation((name: string) => {
-      if (name === 'demo') return new Promise<PipelineDetail>((resolve) => { resolveDemo = resolve })
-      return Promise.resolve(DETAILS.other as PipelineDetail)
-    })
-    // 打开 run-2（demo 的加载挂起）→ 立即切到 run-1（other 立即返回）
-    const row2 = wrapper.findAll('[data-testid="session-row"]').find(el => el.text().includes('run-2'))
-    await row2?.trigger('click')
-    const row1 = wrapper.findAll('[data-testid="session-row"]').find(el => el.text().includes('run-1'))
-    await row1?.trigger('click')
-    await flushPromises()
-    expect(wrapper.findAll('[data-testid="cf-node"]')).toHaveLength(1)
-    // 迟到的 demo 响应不得覆盖当前会话的画布
-    resolveDemo(DETAILS.demo as PipelineDetail)
-    await flushPromises()
-    expect(wrapper.findAll('[data-testid="cf-node"]')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="session-degraded"]').exists()).toBe(false)
-  })
-
-  // ———— 固化为流程（Plan 6 Task 7）：观察会话 → pipeline 草稿 → 画布 ————
-
-  it('shows the capture button only for observe sessions and resets the panel on session switch', async () => {
-    // 初始列表需同时含两类会话（列表来自挂载时的首拉，中途改 mock 不生效）
-    vi.mocked(listSessions).mockResolvedValue([...SUMMARIES, OBSERVE_SUMMARY])
-    vi.mocked(listPipelines).mockResolvedValue([]) // obs-1 反推无候选 → 观察流画布
-    const wrapper = await mountSessions()
-    // 有归属会话（DSL 画布）：无按钮
-    await openSession(wrapper, 'run-2', RUN2)
-    expect(wrapper.find('[data-testid="capture-button"]').exists()).toBe(false)
-    // 观察会话（观察流画布）：按钮在场
-    await openSession(wrapper, 'obs-1', OBSERVE_RUN)
-    expect(wrapper.find('[data-testid="capture-button"]').exists()).toBe(true)
-    // 展开面板后切回有归属会话：面板随会话切换重置（不跨会话残留）
-    await wrapper.find('[data-testid="capture-button"]').trigger('click')
-    expect(wrapper.find('[data-testid="capture-panel"]').exists()).toBe(true)
-    await openSession(wrapper, 'run-2', RUN2)
-    expect(wrapper.find('[data-testid="capture-panel"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="capture-button"]').exists()).toBe(false)
-  })
-
-  it('hides the capture button for degraded and inferred DSL canvases of unattributed sessions', async () => {
-    // 反推命中（hook-1 唯一候选）→ DSL 画布 → 无按钮（有 pipeline 就不需要固化）
-    vi.mocked(listSessions).mockResolvedValue([...SUMMARIES, HOOK_SUMMARY])
-    const wrapper = await mountSessions()
-    vi.mocked(listPipelines).mockResolvedValue(PIPELINE_SUMMARIES)
-    vi.mocked(getPipeline).mockReset().mockImplementation(async (name: string) =>
-      DETAILS[name] ?? FEATURE_DETAILS[name] as PipelineDetail)
-    await openSession(wrapper, 'hook-1', HOOK_RUN)
-    expect(wrapper.find('[data-testid="session-canvas"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="capture-button"]').exists()).toBe(false)
-    // 有归属但 DSL 降级（pipeline 404 → 时间线-only）：同样无按钮——
-    // 固化入口只属于"图从观察生长"的观察流画布
-    vi.mocked(getPipeline).mockRejectedValue(new ApiError(404, 'pipeline not found'))
-    await openSession(wrapper, 'run-2', RUN2)
-    expect(wrapper.find('[data-testid="session-degraded"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="capture-button"]').exists()).toBe(false)
-  })
-
-  it('opens the capture panel with a sanitized suggested name and shows sanitize warnings', async () => {
-    vi.mocked(listSessions).mockResolvedValue([OBSERVE_SANITIZE_SUMMARY])
-    vi.mocked(listPipelines).mockResolvedValue([])
-    const wrapper = await mountSessions()
-    await openSession(wrapper, 'obs-san', OBSERVE_SANITIZE_RUN)
-    await wrapper.find('[data-testid="capture-button"]').trigger('click')
-    const panel = wrapper.find('[data-testid="capture-panel"]')
-    expect(panel.exists()).toBe(true)
-    // 建议名：observed- + 会话 id（obs-san 已合规，≤ 8 字符原样保留）
-    expect((wrapper.find('[data-testid="capture-name"]').element as HTMLInputElement).value).toBe('observed-obs-san')
-    // sanitize 警告随面板展示（节点名 "Review Code" → review-code）
-    const warnings = wrapper.find('[data-testid="capture-warnings"]')
-    expect(warnings.exists()).toBe(true)
-    expect(warnings.text()).toContain('node "Review Code" sanitized to "review-code"')
-    // 非法名称 → 即时提示 + 确认禁用（不发请求）
-    await wrapper.find('[data-testid="capture-name"]').setValue('Bad Name!')
-    expect(wrapper.find('[data-testid="capture-name-hint"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="capture-confirm"]').attributes('disabled')).toBeDefined()
-    expect(vi.mocked(createPipeline)).not.toHaveBeenCalled()
-  })
-
-  it('suggests a lowercased sanitized 8-char name for hook-style session ids', async () => {
-    vi.mocked(listSessions).mockResolvedValue([OBSERVE_UPPER_SUMMARY])
-    vi.mocked(listPipelines).mockResolvedValue([])
-    const wrapper = await mountSessions()
-    await openSession(wrapper, 'OBS1_ABCXYZ9', OBSERVE_UPPER_RUN)
-    await wrapper.find('[data-testid="capture-button"]').trigger('click')
-    // OBS1_ABCXYZ9 → lowercase → '_'/'大写' 归一 → 截 8 字符：observed-obs1-abc
-    expect((wrapper.find('[data-testid="capture-name"]').element as HTMLInputElement).value).toBe('observed-obs1-abc')
-  })
-
-  it('creates the draft pipeline with capture yaml and navigates to the canvas', async () => {
-    vi.mocked(listSessions).mockResolvedValue([OBSERVE_SUMMARY])
-    vi.mocked(listPipelines).mockResolvedValue([])
-    const wrapper = await mountSessions()
-    await openSession(wrapper, 'obs-1', OBSERVE_RUN)
-    await wrapper.find('[data-testid="capture-button"]').trigger('click')
-    expect(wrapper.find('[data-testid="capture-error"]').exists()).toBe(false)
-    await wrapper.find('[data-testid="capture-confirm"]').trigger('click')
-    await flushPromises()
-    // 请求载荷：name 保留建议名；yaml 与 core captureToPipeline 产物逐字一致
-    const call = vi.mocked(createPipeline).mock.calls[0]?.[0]
-    expect(call?.name).toBe('observed-obs-1')
-    expect(call?.yaml).toBe(captureToPipeline(OBSERVE_RUN.events, { name: 'observed-obs-1' }).yaml)
-    // 成功 → 跳画布编辑草稿
-    expect(pushSpy).toHaveBeenCalledWith('/pipelines/observed-obs-1')
-    expect(wrapper.find('[data-testid="capture-error"]').exists()).toBe(false)
-  })
-
-  it('shows an error bar and stays on the page when the draft name conflicts (409)', async () => {
-    vi.mocked(listSessions).mockResolvedValue([OBSERVE_SUMMARY])
-    vi.mocked(listPipelines).mockResolvedValue([])
-    vi.mocked(createPipeline).mockRejectedValue(new ApiError(409, 'pipeline already exists'))
-    const wrapper = await mountSessions()
-    await openSession(wrapper, 'obs-1', OBSERVE_RUN)
-    await wrapper.find('[data-testid="capture-button"]').trigger('click')
-    await wrapper.find('[data-testid="capture-confirm"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[data-testid="capture-error"]').text()).toContain('名称已存在')
-    // 409 冲突不得跳画布（点行打开详情的导航不算）
-    expect(pushSpy).not.toHaveBeenCalledWith('/pipelines/observed-obs-1')
-    // 面板保持展开（错误就地展示，可改名重试）
-    expect(wrapper.find('[data-testid="capture-panel"]').exists()).toBe(true)
-  })
-
-  it('does not navigate when the user switches sessions while a capture confirm is in flight', async () => {
-    vi.mocked(listSessions).mockResolvedValue([OBSERVE_SUMMARY, ...SUMMARIES])
-    vi.mocked(listPipelines).mockResolvedValue([])
-    let resolveCreate: (v: { file: string; name: string }) => void = () => {}
-    vi.mocked(createPipeline).mockImplementation(
-      () => new Promise((resolve) => { resolveCreate = resolve }),
-    )
-    const wrapper = await mountSessions()
-    await openSession(wrapper, 'obs-1', OBSERVE_RUN)
-    await wrapper.find('[data-testid="capture-button"]').trigger('click')
-    await wrapper.find('[data-testid="capture-confirm"]').trigger('click')
-    // confirm 在途切到有归属会话：迟到成功不得 router.push 拽走用户
-    const row = wrapper.findAll('[data-testid="session-row"]').find(el => el.text().includes('run-2'))
-    await row?.trigger('click')
-    await flushPromises()
-    resolveCreate({ file: 'pipelines/observed-obs-1.cf.yaml', name: 'observed-obs-1' })
-    await flushPromises()
-    expect(vi.mocked(createPipeline)).toHaveBeenCalledTimes(1)
-    // 迟到成功不得把用户拽去画布（点行切换会话的路由 push 属正常导航，不算）
-    expect(pushSpy).not.toHaveBeenCalledWith('/pipelines/observed-obs-1')
-    // 面板随切会话收起（路由切换重置），无跨会话错误残留
-    expect(wrapper.find('[data-testid="capture-panel"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="capture-error"]').exists()).toBe(false)
-  })
 })
 
 describe('Sessions: deep link + combo filters + session tools', () => {
@@ -1101,27 +716,26 @@ describe('Sessions: deep link + combo filters + session tools', () => {
     wrapper.unmount()
   })
   it('opens the detail directly from a /sessions/:id deep link', async () => {
-    vi.mocked(listPipelines).mockResolvedValue(PIPELINE_SUMMARIES)
     const wrapper = await mountSessionsAt('/sessions/run-2')
-    // 列表 REST 落地后：详情区由路由参数驱动渲染，画布走 demo DSL
     expect(wrapper.find('.detail').exists()).toBe(true)
     expect(wrapper.find('[data-testid="session-filter"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="session-canvas"]').exists()).toBe(true)
-    expect(vi.mocked(getPipeline)).toHaveBeenCalledWith('demo')
-    expect(wrapper.findAll('[data-testid="cf-node"]')).toHaveLength(2)
+    expect(MockEventSource.instances.some(es => es.url === '/api/sessions/run-2/stream?delta=1')).toBe(true)
   })
 
-  it('shows the observe canvas for an unattributed session opened via deep link', async () => {
-    vi.mocked(listSessions).mockResolvedValue([OBSERVE_SUMMARY])
-    vi.mocked(listPipelines).mockResolvedValue([])
+  it('keeps explicit relationship links scoped when opening a unique session without projectId', async () => {
+    const anchor = { ...OBSERVE_SUMMARY, projectId: 'alpha', parentId: 'original' }
+    const child = { ...SUMMARIES[0]!, id: 'child', parentId: anchor.id }
+    vi.mocked(listSessions).mockResolvedValue([anchor, { ...child, projectId: 'alpha' }, { ...child, id: 'foreign', projectId: 'beta' }])
     const wrapper = await mountSessionsAt('/sessions/obs-1')
     // 深链挂载时详情流先于列表流建立——按 url 定位，而非实例序
     const es = MockEventSource.instances.find(inst => inst.url.includes('/sessions/obs-1/stream'))
     es?.emitOpen()
-    es?.emitFrame(OBSERVE_RUN)
+    es?.emitFrame({ ...OBSERVE_RUN, parentId: 'original' })
     await flushPromises()
-    expect(wrapper.find('[data-testid="observe-canvas"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="capture-button"]').exists()).toBe(true)
+    const facts = wrapper.get('[data-testid="session-relationships"]')
+    expect(facts.findAll('a').map(link => link.attributes('href'))).toEqual([
+      '/sessions/original?projectId=alpha', '/sessions/child?projectId=alpha',
+    ])
   })
 
   it('filters the list by CLI, status, time window and keyword', async () => {

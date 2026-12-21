@@ -1,0 +1,13 @@
+apiVersion: caesarflow/v1
+name: managed-review
+description: Check the local Node version, then pause for human review.
+targets: [claude-code, opencode]
+nodes:
+  - id: check-node
+    type: command
+    command: node --version
+  - id: review
+    type: gate
+    mode: human
+edges:
+  - [check-node, review]

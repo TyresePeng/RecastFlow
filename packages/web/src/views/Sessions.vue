@@ -35,17 +35,14 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { CliId, NodeState, SessionEvent } from '@recastflow/core'
-import { CLI_IDS, addTokenUsage, captureToPipeline, emptyTokenTotals, ID_PATTERN, loadPipeline } from '@recastflow/core'
-import type { NodeMouseEvent } from '@vue-flow/core'
-import { ApiError, createPipeline, getPipeline, listPipelines, type SessionSummary } from '../lib/api'
+import { CLI_IDS, addTokenUsage, emptyTokenTotals } from '@recastflow/core'
+import { ApiError, type SessionSummary } from '../lib/api'
 import { listStatus } from '../lib/status'
-import { yamlToGraph, type GraphData } from '../lib/graph'
-import { collectTouchedFiles, currentActivity, eventLabel, eventMeta, eventTitle, observeToGraph, timelineRows, toolEventKind } from '../lib/observe'
+import { collectTouchedFiles, currentActivity, eventLabel, eventMeta, eventTitle, timelineRows, toolEventKind } from '../lib/observe'
 import { useSessionStream } from '../composables/useSessionStream'
 import { useSessionsList } from '../composables/useSessionsList'
 import { useToast } from '../composables/useToast'
 import { useClock } from '../composables/useClock'
-import SessionGraph from '../components/SessionGraph.vue'
 import TokenUsagePanel from '../components/TokenUsagePanel.vue'
 import AppCombobox from '../components/ui/AppCombobox.vue'
 import AppSelect from '../components/ui/AppSelect.vue'
@@ -122,18 +119,6 @@ const tokenTab = computed(() => selectedId.value === null && route.query.tab ===
 const selectedProject = computed(() => typeof route.query.projectId === 'string' ? route.query.projectId : undefined)
 const { run, connected, recentEvents } = useSessionStream(selectedId, undefined, selectedProject)
 
-// —— 详情只读画布 ——
-const graph = ref<GraphData | null>(null)
-const graphOpen = ref(false)
-const canvasKey = computed(() => JSON.stringify([selectedProject.value, selectedId.value]))
-/** 画布降级原因（有归属会话的 pipeline 缺失 / DSL 失效）：非 null 时该
- * 会话仅时间线可用。观察会话（pipeline === ''）不再走 banner——由
- * observedGraph 兜底为观察流画布。 */
-const degraded = ref<string | null>(null)
-/** hook 事件不带 pipeline 归属（v1 已知缺口），画布由节点名反推时的命中结果。 */
-const inferredPipeline = ref<string | null>(null)
-/** 本次选中会话是否已尝试过画布加载/推断（防 watcher 重复触发）。 */
-let graphAttempted = false
 
 /** 未知的错误 → 展示文本（ApiError status 0 = 断网）；action 传完整的失败
  * 短语（由调用方处理中英混排空格），server 透传的 message 保留原文。 */
@@ -353,7 +338,6 @@ function matchesNodeFilter(e: SessionEvent): boolean {
   const node = selectedNode.value
   if (node === null) return true
   if ('node' in e) return e.node === node
-  if (e.event === 'tool_start' || e.event === 'tool_done') return node === 'main'
   return false
 }
 
@@ -372,8 +356,13 @@ const sessionTokens = computed(() => {
   }
   return totals
 })
-const projectRoot = computed(() => sessions.value.find(session => session.id === selectedId.value &&
-  (selectedProject.value === undefined || session.projectId === selectedProject.value))?.projectRoot)
+const selectedSummary = computed(() => {
+  const matches = sessions.value.filter(session => session.id === selectedId.value &&
+    (selectedProject.value === undefined || session.projectId === selectedProject.value))
+  return matches.length === 1 ? matches[0] : undefined
+})
+const projectRoot = computed(() => selectedSummary.value?.projectRoot)
+const relationshipProject = computed(() => selectedProject.value ?? selectedSummary.value?.projectId)
 const filteredEvents = computed(() => sessionRows.value.filter(({ e }) => matchesNodeFilter(e)))
 
 /** 截断态：未展开且（过滤后）事件总数超出上限——决定提示行渲染。 */
@@ -405,54 +394,11 @@ function formatCallDuration(ms: number): string {
   return ms < 1000 ? `${ms} 毫秒` : `${(ms / 1000).toFixed(1)} 秒`
 }
 
-/** 加载指定 pipeline 的 DSL 构建只读画布（响应带令牌判序，迟到旧响应整包丢弃）。 */
-async function loadGraph(pipelineName: string, id: string): Promise<void> {
-  try {
-    const detail = await getPipeline(pipelineName)
-    if (selectedId.value !== id) return
-    const loaded = loadPipeline(detail.yaml)
-    if (loaded.ok) {
-      graph.value = yamlToGraph(loaded.pipeline)
-    } else {
-      degraded.value = loaded.error
-    }
-  } catch (e) {
-    if (selectedId.value !== id) return
-    degraded.value = describeError(e, '加载 pipeline 失败')
-  }
-}
-
-/**
- * 节点名反推 pipeline：hook 事件只写 {ts,event,node}（归属归因是 v2 的
- * recastflow hook 命令），pipeline 为空时扫描全部合法 pipeline，找出
- * 节点 id 覆盖所有已观察节点名的候选——**唯一命中才采用**（0 个或多个
- * 候选都交由观察流画布兜底）。pipeline 列表按选中会话拉取并缓存。
- */
-async function inferPipelineName(nodeNames: string[], id: string): Promise<string | null> {
-  try {
-    const summaries = await listPipelines()
-    if (selectedId.value !== id) return null
-    const candidates: string[] = []
-    for (const s of summaries) {
-      if (!s.valid) continue
-      const detail = await getPipeline(s.file.replace(/\.cf\.yaml$/, ''))
-      if (selectedId.value !== id) return null
-      const loaded = loadPipeline(detail.yaml)
-      if (loaded.ok && nodeNames.every(n => loaded.pipeline.nodes.some(nd => nd.id === n))) {
-        candidates.push(s.name)
-      }
-    }
-    return candidates.length === 1 ? candidates[0] : null
-  } catch {
-    return null
-  }
-}
-
 /**
  * 打开详情 = push 详情路由（深链契约）：/sessions/:id 与列表共用本组件，
  * 路由参数驱动 selectedId；状态复位与画布加载由下方 watcher 链承接。
  */
-function sessionLocation(s: SessionSummary) {
+function sessionLocation(s: Pick<SessionSummary, 'id' | 'projectId'>) {
   const path = `/sessions/${encodeURIComponent(s.id)}`
   const query = { ...filterQuery.value, ...(s.projectId === undefined ? {} : { projectId: s.projectId }) }
   return Object.keys(query).length === 0 ? path : { path, query }
@@ -466,181 +412,18 @@ function openSession(s: SessionSummary): void {
  * 时间线展开/过滤、画布与降级、固化面板全部随路由参数重置；pipeline 归属
  * 明确时立即尝试加载画布。
  */
-watch([selectedId, selectedProject], ([id]) => {
+watch([selectedId, selectedProject], () => {
   expanded.value = new Set()
   // 时间线截断回到默认：展开状态是单会话视图状态，不跨会话延续
   showAllEvents.value = false
   selectedNode.value = null
-  graph.value = null
-  degraded.value = null
-  inferredPipeline.value = null
-  // 固化面板是单会话视图状态：切会话必须收起并清错误（草稿名建议随新会话重算）。
-  // capturing 同属面板单飞门禁：confirm 在途切会话时由本 watcher 复位，
-  // 迟到的 confirm 分支靠 confirmCapture 的会话令牌守卫整包丢弃
-  captureOpen.value = false
-  captureError.value = null
-  captureWarnings.value = []
-  capturing.value = false
-  graphAttempted = false
-  if (id !== null) tryOpenGraph(id)
 })
-
-/**
- * 尝试为选中会话加载 DSL 画布：列表里能找到 summary 且 pipeline 归属明确
- * → 直接加载；观察会话（pipeline === ''）不动 graphAttempted——留给 run
- * watcher 的 SSE 首帧节点名反推（反推失败由观察流画布兜底）。
- */
-function tryOpenGraph(id: string): void {
-  const summary = sessions.value.find(s => s.id === id)
-  if (summary === undefined || summary.pipeline === '') return
-  graphAttempted = true
-  void loadGraph(summary.pipeline, id)
-}
-
-/**
- * 深链直达（/sessions/:id 先于列表数据挂载）：列表首次落地时补一次画布
- * 加载尝试——tryOpenGraph 在 summary 尚未就绪时会空手而归，这里在列表
- * 填充后再试（graphAttempted 门禁保证只补一次）。
- */
-watch(sessions, (list) => {
-  const id = selectedId.value
-  if (id === null || graphAttempted) return
-  if (!list.some(s => s.id === id)) return
-  tryOpenGraph(id)
-})
-
-/** SSE 首帧到达且会话无归属 → 节点名反推一次（唯一命中才 DSL 画布）；
- * 反推失败不再置降级 banner——观察流画布兜底（observedGraph computed）。 */
-watch(run, async (r) => {
-  if (r === null || graphAttempted) return
-  if (r.id !== selectedId.value) return
-  const nodeNames = Object.keys(r.nodeStates)
-  if (nodeNames.length === 0) return
-  graphAttempted = true
-  const inferred = await inferPipelineName(nodeNames, r.id)
-  if (selectedId.value !== r.id) return
-  if (inferred === null) return
-  inferredPipeline.value = inferred
-  await loadGraph(inferred, r.id)
-})
-
-// —— 观察流画布（pipeline === '' 且未命中推断 DSL 图时的兜底视图）——
-
-/**
- * 观察会话（run.pipeline === ''，observe 模式或 hook 无归属）的兜底画布：
- * 从事件流自动生长节点链（main + node_start 首现序，observe.ts 纯函数）。
- * 推断命中 → graph 非 null → DSL 画布优先（观察流让位）；有归属会话
- * （pipeline !== ''）即使 DSL 降级也不渲染观察流——那是"该画的图挂了"，
- * 不是"无图可画"。
- */
-const observedGraph = computed<GraphData | null>(() => {
-  const r = run.value
-  if (r === null || r.pipeline !== '' || graph.value !== null) return null
-  return observeToGraph(r.events)
-})
-
-// 观察流命中时清除推断阶段的遗留 degraded：推断命中 → loadGraph 失败（如
-// 两次读取间 pipeline 被删改）会留下死 banner 状态，而观察流兜底本身优于
-// banner——优先级为「观察流 > 降级提示」，不让过期错误残留到 UI
-watch(observedGraph, (g) => {
-  if (g !== null) degraded.value = null
-})
-
-// —— 固化为流程（Plan 6 Task 7）：观察会话 → pipeline 草稿 → 画布 ——
-
-/**
- * 固化入口只挂在观察流画布在场时（observedGraph 非 null = 无归属会话且未
- * 命中推断 DSL 图）：有归属/推断命中的会话本来就有 pipeline，不存在"固化"
- * 的对象；有归属但 DSL 降级的会话是"该画的图挂了"，不是"无图可画"，同样
- * 不提供入口。
- */
-const captureOpen = ref(false)
-const captureName = ref('')
-const capturing = ref(false)
-const captureError = ref<string | null>(null)
-/**
- * captureToPipeline 的 warnings（sanitize/去重提示）：只取决于事件流、与
- * 最终名称无关，开面板时计算一次即可，确认阶段按最终名称重新生成 yaml。
- */
-const captureWarnings = ref<string[]>([])
-
-/**
- * 建议名：`observed-` + 会话 id 归一后的前 8 个合法字符。前缀保证小写字母
- * 开头（ID_PATTERN 要求），尾部经 lowercase → 非法字符映射 '-' → 折叠 →
- * 去首尾 '-' 后恒合法——sanitize 规则与 core capture 的节点 id 转换同一套
- * 纪律（session id 允许大写与 '_'，直接拼接会产出非法 DSL name）。
- */
-function suggestedName(id: string): string {
-  const base = id
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 8)
-  return `observed-${base}`
-}
-
-/** 名称即时校验提示：非空且不过 ID_PATTERN 才提示（空串交给 disabled 门禁）。 */
-const captureNameHint = computed<string | null>(() => {
-  const name = captureName.value.trim()
-  if (name === '' || ID_PATTERN.test(name)) return null
-  return `名称必须匹配 ${ID_PATTERN}（小写字母开头，仅小写字母 / 数字 / 连字符）`
-})
-
-function openCapture(): void {
-  const r = run.value
-  if (r === null) return
-  captureOpen.value = true
-  captureError.value = null
-  captureWarnings.value = []
-  captureName.value = suggestedName(r.id)
-  try {
-    captureWarnings.value = captureToPipeline(r.events, { name: captureName.value }).warnings
-  } catch {
-    // 生成失败不阻断面板（warnings 仅提示性质）；真正的失败在确认阶段
-    // 暴露并进错误条——草稿生成器对合法事件流不会抛（core 自校验兜底）
-  }
-}
-
-/**
- * 确认固化：captureToPipeline 前端直调 core（Plan 6 决策——不经 server，
- * 纯函数零往返）→ POST /api/pipelines 落草稿 → 跳画布编辑。409 → 友好
- * 文案就地展示（面板保持展开可改名重试）；其余错误 describeError 归一。
- * 成功/失败分支带会话令牌判序（同 loadGraph 的「迟到旧响应整包丢弃」
- * 纪律）：confirm 在途切会话，迟到成功不 router.push 拽走用户、迟到失败
- * 不写进新会话的面板。
- */
-async function confirmCapture(): Promise<void> {
-  const r = run.value
-  if (r === null || capturing.value) return
-  const name = captureName.value.trim()
-  if (name === '' || !ID_PATTERN.test(name)) return
-  capturing.value = true
-  captureError.value = null
-  // 会话令牌：confirm 开始时固化当前会话，await 后不一致即整包丢弃
-  const sessionId = selectedId.value
-  try {
-    const { yaml } = captureToPipeline(r.events, { name })
-    await createPipeline({ name, yaml })
-    if (selectedId.value !== sessionId) return
-    captureOpen.value = false
-    await router.push(`/pipelines/${name}`)
-  } catch (e) {
-    if (selectedId.value !== sessionId) return
-    captureError.value = e instanceof ApiError && e.status === 409
-      ? '名称已存在——请换一个名称后重试'
-      : describeError(e, '固化为流程失败')
-  } finally {
-    // capturing 归位同样以令牌为准：切会话场景已由 openSession 复位，
-    // 迟到 finally 不得清掉新会话在途确认的单飞门禁
-    if (selectedId.value === sessionId) capturing.value = false
-  }
-}
-
-/** 观察流节点点击 → 时间线过滤切换（再点同一节点清除）。 */
-function onObserveNodeClick(e: NodeMouseEvent): void {
-  selectedNode.value = selectedNode.value === e.node.id ? null : e.node.id
-}
+const observedAgents = computed(() => [...new Set((run.value?.events ?? []).flatMap(event =>
+  event.event === 'node_start' || event.event === 'node_done' || event.event === 'node_failed' ? [event.node] : [],
+))])
+const parentId = computed(() => run.value?.parentId ?? selectedSummary.value?.parentId)
+const children = computed(() => sessions.value.filter(session => session.parentId === selectedId.value
+   && session.projectId === relationshipProject.value))
 
 // —— 面板摘要（随 SSE 帧实时刷新）——
 
@@ -776,15 +559,6 @@ function cliLabel(cli: CliId | null): string {
           title="导出事件为 JSONL"
           @click="exportJsonl"
         >导出 JSONL</button>
-        <!-- 固化为流程：仅观察流画布在场时提供（无归属会话且未命中推断）。
-             有归属/推断命中的会话已有 pipeline，无需固化。 -->
-        <button
-          v-if="observedGraph !== null"
-          data-testid="capture-button"
-          type="button"
-          class="capture-btn"
-          @click="openCapture"
-        >固化为流程</button>
       </header>
 
       <p v-if="run !== null" class="hint session-tokens" data-testid="session-token-usage">
@@ -800,52 +574,15 @@ function cliLabel(cli: CliId | null): string {
         <template v-else>暂无用量数据</template>
       </p>
 
-      <!-- 固化内联面板（非 window.prompt）：建议名 + sanitize 警告 + 确认。
-           observedGraph 防护：SSE 快照突变（会话中途获得归属）时面板不悬空。 -->
-      <div v-if="captureOpen && observedGraph !== null" data-testid="capture-panel" class="capture-panel">
-        <p class="hint">根据观察记录创建可编辑草稿。请核对节点与连线后再部署。</p>
-        <label class="capture-name-row">
-          pipeline 名称
-          <input v-model="captureName" data-testid="capture-name" type="text" aria-label="pipeline 名称" />
-        </label>
-        <p v-if="captureNameHint !== null" data-testid="capture-name-hint" class="hint">{{ captureNameHint }}</p>
-        <!-- captureToPipeline 的 sanitize/去重警告：节点 id 与观察名分歧时提示 -->
-        <ul v-if="captureWarnings.length > 0" data-testid="capture-warnings" class="warn-list">
-          <li v-for="w in captureWarnings" :key="w">{{ w }}</li>
-        </ul>
-        <p v-if="captureError !== null" data-testid="capture-error" class="error-bar">{{ captureError }}</p>
-        <div class="capture-actions">
-          <button
-            data-testid="capture-confirm"
-            type="button"
-            :disabled="capturing || captureName.trim() === '' || captureNameHint !== null"
-            @click="confirmCapture"
-          >{{ capturing ? '创建中…' : '确认创建草稿' }}</button>
-          <button data-testid="capture-cancel" type="button" @click="captureOpen = false">取消</button>
-        </div>
-      </div>
-
-      <div class="detail-body">
-        <details class="graph-panel" @toggle="graphOpen = ($event.target as HTMLDetailsElement).open">
-        <summary>查看流程图</summary>
-        <div v-if="graph !== null" class="canvas-wrap" data-testid="session-canvas">
-          <p v-if="inferredPipeline !== null" data-testid="inferred-hint" class="hint">
-            画布按节点名反推 → {{ inferredPipeline }}
-          </p>
-          <SessionGraph :key="canvasKey" :graph="graph" :states="run?.nodeStates ?? {}" :open="graphOpen" />
-        </div>
-        <!-- 观察流画布：与推断 DSL 画布互斥（推断命中显示 DSL 图，否则观察流） -->
-        <div v-else-if="observedGraph !== null" class="canvas-wrap" data-testid="observe-canvas">
-          <p class="canvas-title">观察到的流程</p>
-          <SessionGraph :key="canvasKey" :graph="observedGraph" :states="run?.nodeStates ?? {}" :open="graphOpen" @node-click="onObserveNodeClick" />
-        </div>
-        <div v-else class="degraded-wrap">
-          <p v-if="degraded !== null" data-testid="session-degraded" class="warn-bar">
-            pipeline 视图不可用——仅显示时间线（{{ degraded }}）
-          </p>
-          <p v-else data-testid="session-loading" class="hint">画布加载中…</p>
-        </div>
-        </details>
+       <div class="detail-body">
+         <section class="doing" data-testid="session-relationships">
+           <h3>观察到的代理和会话关系</h3>
+           <p v-if="run?.pipeline" class="hint">历史记录声明的流水线：{{ run.pipeline }}</p>
+           <p v-if="parentId">上级会话：<RouterLink :to="sessionLocation({ id: parentId, projectId: relationshipProject })">{{ parentId }}</RouterLink></p>
+           <ul v-if="children.length"><li v-for="child in children" :key="child.id">子会话：<RouterLink :to="sessionLocation(child)">{{ child.id }}</RouterLink></li></ul>
+           <p v-if="!parentId && !children.length" class="hint">未记录会话关系。</p>
+           <button v-for="agent in observedAgents" :key="agent" type="button" :aria-pressed="selectedNode === agent" @click="selectedNode = selectedNode === agent ? null : agent">{{ agent }}</button>
+         </section>
 
         <aside class="side">
           <!-- 最近仍在执行的工具调用，随 SSE 帧实时刷新。 -->

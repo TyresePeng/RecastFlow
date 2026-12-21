@@ -13,6 +13,7 @@
     "verify:hooks": "node scripts/verify-hooks.mjs"
   },
   "devDependencies": {
+    "@recastflow/core": "workspace:*",
     "@types/node": "^22.0.0",
     "eslint": "^9.0.0",
     "eslint-plugin-vue": "^10.0.0",

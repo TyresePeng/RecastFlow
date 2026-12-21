@@ -21,14 +21,15 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import ProjectSwitcher from './components/ProjectSwitcher.vue'
 import AppToast from './components/ui/AppToast.vue'
-import { getHealth } from './lib/api'
+import { getHealth, setPipelineProjectContext } from './lib/api'
 import { setTheme, themeChoice, type ThemeChoice } from './composables/useTheme'
 
 const route = useRoute()
 /** 项目切换次数：每次 activate 成功 +1，与 fullPath 一起拼进 router-view 的 key。 */
 const projectEpoch = ref(0)
 
-function onProjectSwitched(): void {
+function onProjectSwitched(id: string): void {
+  setPipelineProjectContext(id)
   projectEpoch.value++
 }
 
@@ -77,6 +78,7 @@ const NAV = [
   { to: '/', label: '概览', icon: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
   { to: '/pipelines', label: '流水线', icon: 'M5 6h5v5H5z M14 14h5v5h-5z M10 8.5h6.5V14 M7.5 11v5.5H14' },
   { to: '/sessions', label: '运行会话', icon: 'M3 12h4l3-7 4 14 3-7h4' },
+  { to: '/runs', label: '托管运行', icon: 'M5 4l14 8-14 8z' },
   { to: '/skills', label: '技能库', icon: 'M5 5h14v14H5z M9 5v14 M12 9h4 M12 13h4' },
 ] as const
 </script>
@@ -108,7 +110,7 @@ const NAV = [
     </aside>
     <div class="workspace">
       <header class="workspace-bar">
-        <span class="workspace-label" :title="globalScope ? '流水线和技能共用全局库，部署写入用户级 CLI 目录' : '使用当前激活的项目目录'">{{ globalScope ? '全局库 · 用户级部署' : '项目工作区' }}</span>
+        <span class="workspace-label" :title="globalScope ? '按项目读取流水线，部署写入用户级 CLI 目录' : '使用当前激活的项目目录'">{{ globalScope ? '全局工作台 · 用户级部署' : '项目工作区' }}</span>
         <ProjectSwitcher v-if="!globalScope" @switched="onProjectSwitched" />
         <div class="workspace-spacer"></div>
         <button

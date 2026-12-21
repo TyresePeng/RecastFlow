@@ -16,7 +16,7 @@
  *   SessionSummary/TemplateDTO）按 server.ts 的定义镜像声明——server 包
  *   内部类型未导出，避免 web 依赖 server 运行时。
  */
-import type { CliId, CompiledFile, FileDiff, NodeState, SessionEvent, SessionRun, SessionStatus, Target, ValidationIssue } from '@recastflow/core'
+import type { CliId, CompiledFile, FileDiff, NodeState, Pipeline, SessionEvent, SessionRun, SessionStatus, Target, ValidationIssue } from '@recastflow/core'
 
 
 /**
@@ -33,18 +33,44 @@ export type PipelineSummary = {
   nodes?: number
   /** valid:true 时附带：编译目标列表（列表卡片标签展示）。 */
   targets?: Target[]
+  error?: string
+  manifestHash?: string
+  projectId?: string
 }
 
-/** 单个 pipeline：yaml 原文、解析出的 name 与乐观并发版本。旧 server 可省略 revision/projectId。 */
-export type PipelineDetail = { yaml: string; name: string; revision?: string; projectId?: string }
+export type ManifestDetail = { name: string; projectId: string; manifest: { manifestHash: string; pipeline: Pipeline };
+  managed: { target: Target; supported: boolean; error?: string }[] }
+export type ManagedSummary = { id: string; createdAt: number; target: Target; status: string; pipeline: string; manifestHash: string }
+export type ManagedRun = Omit<ManagedSummary, 'pipeline' | 'manifestHash'> & {
+  manifest: ManifestDetail['manifest']; error?: string;
+  tasks: { id: string; status: string; sessionId?: string; exitCode?: number }[]
+}
+
+export function startManagedRun(name: string, body: { manifestHash: string; target: Target; inputs: Record<string, string | string[]> }, projectId?: string) {
+  return rawRequest('POST', projectPath(`/api/pipelines/${encodeURIComponent(name)}/runs`, projectId), body).then(expectData<ManagedRun>)
+}
+export function listManagedRuns(projectId?: string) {
+  return rawRequest('GET', projectPath('/api/runs', projectId)).then(expectData<ManagedSummary[]>)
+}
+export function getManagedRun(id: string, projectId?: string) {
+  return rawRequest('GET', projectPath(`/api/runs/${encodeURIComponent(id)}`, projectId)).then(expectData<ManagedRun>)
+}
+export function managedRunStream(id: string, projectId?: string) {
+  return projectPath(`/api/runs/${encodeURIComponent(id)}/stream`, projectId)
+}
+export function actOnManagedRun(id: string, action: 'cancel' | 'approval' | 'retry', projectId?: string, decision?: { approved: boolean; taskId: string }) {
+  return rawRequest('POST', projectPath(`/api/runs/${encodeURIComponent(id)}/${action}`, projectId),
+    action === 'approval' ? decision : action === 'retry' ? { confirm: true } : {}).then(expectData<ManagedRun>)
+}
+
+export function getPipelineManifest(name: string, projectId?: string): Promise<ManifestDetail> {
+  return rawRequest('GET', projectPath(`/api/pipelines/${encodeURIComponent(name)}`, projectId)).then(expectData<ManifestDetail>)
+}
 
 /** pipeline 请求的项目上下文；缺省保持旧的“激活项目”语义。 */
 export type PipelineRequestOptions = { projectId?: string }
 
-/** PUT 成功结果。新版 server 可直接返回 revision，旧版仅返回 ok。 */
-export type PipelineSaveResult = { ok: true; revision?: string }
-
-/** 当前 Studio 项目上下文：供尚未显式传 projectId 的既有 diff/deploy 调用复用。 */
+/** Active project fallback for catalog, deployment, and managed run requests. */
 let pipelineProjectContext: string | undefined
 
 export function setPipelineProjectContext(projectId?: string): void {
@@ -118,8 +144,7 @@ export type SkillSummary = {
   enabled?: boolean
   /** 正文预览（去 frontmatter、压平空白、截断 ~100 字）——表格「内容」列与搜索命中用 */
   preview?: string
-  /** 引导强度（技能级覆盖；缺省省键 = 全局默认档生效） */
-  intensity?: 'normal' | 'strict'
+  deployment?: { target: Target; artifact: string; injection: string }[]
   /** 自由分类词（server 侧 library.skills-meta.json；未标注省键 → UI 归「未分类」桶） */
   category?: string
   /** GitHub 导入出处（导入时落盘；手动创建/删除时清除——「手动/导入」筛选判别依据） */
@@ -176,9 +201,6 @@ export type SessionEventsPage = {
  * 保证主根恒在首位、其余按 id 序；无多根时只返回主根本身。
  */
 export type ProjectSummary = { id: string; path: string; valid: boolean; name?: string }
-
-/** POST validate 结论：ok:false 也是校验结论（200 下发），不是 HTTP 错误。 */
-export type ValidateResult = { ok: true; warnings: ValidationIssue[] } | { ok: false; error: string }
 
 /**
  * 归一化的 API 错误：所有非 2xx 响应都抛本类型。payload 是服务端响应体的
@@ -249,58 +271,9 @@ function expectNoContent(res: RawResponse): void {
   expectData<unknown>(res)
 }
 
-/** pipeline 列表（文件名序，读侧不校验）；可显式选择项目。 */
+/** Project catalog, including diagnostics for invalid manifests. */
 export function listPipelines(options: PipelineRequestOptions = {}): Promise<PipelineSummary[]> {
   return rawRequest('GET', projectPath('/api/pipelines', options.projectId)).then((r) => expectData<PipelineSummary[]>(r))
-}
-
-/** 单个 pipeline 原文与 revision；缺失 → ApiError 404。 */
-export function getPipeline(name: string, options: PipelineRequestOptions = {}): Promise<PipelineDetail> {
-  return rawRequest('GET', projectPath(`/api/pipelines/${encodeURIComponent(name)}`, options.projectId)).then((r) =>
-    expectData<PipelineDetail>(r),
-  )
-}
-
-/** 保存 yaml；提供 baseRevision 时启用乐观并发，409 由 ApiError.payload 透传最新 yaml/revision。 */
-export function putPipeline(
-  name: string,
-  yaml: string,
-  options: PipelineRequestOptions & { baseRevision?: string } = {},
-): Promise<PipelineSaveResult> {
-  const body = { yaml, ...(options.baseRevision === undefined ? {} : { baseRevision: options.baseRevision }) }
-  return rawRequest('PUT', projectPath(`/api/pipelines/${encodeURIComponent(name)}`, options.projectId), body).then((r) =>
-    expectData<PipelineSaveResult>(r),
-  )
-}
-
-/** 创建 pipeline：内容三选一（yaml 原文 / template 实例化 / 缺省骨架），projectId 走 query。 */
-export function createPipeline(input: { name: string; yaml?: string; template?: string; projectId?: string }): Promise<{
-  file: string
-  name: string
-  revision?: string
-}> {
-  const { projectId, ...body } = input
-  return rawRequest('POST', projectPath('/api/pipelines', projectId), body).then((r) =>
-    expectData<{ file: string; name: string; revision?: string }>(r),
-  )
-}
-
-/** 删除 pipeline；成功 204 → undefined。 */
-export function deletePipeline(name: string, options: PipelineRequestOptions = {}): Promise<void> {
-  return rawRequest('DELETE', projectPath(`/api/pipelines/${encodeURIComponent(name)}`, options.projectId)).then(expectNoContent)
-}
-
-/**
- * 校验（DSL-only，只读）：yaml 提供时校验该草稿文本（请求体 `{ yaml }`——
- * 画布编辑防抖链路，未落盘的草稿也能拿到结论）；缺省时 server 校验盘上
- * 文件（无请求体，旧契约）。ok:false 是校验结论，不是 HTTP 错误。
- */
-export function validatePipeline(name: string, yaml?: string, options: PipelineRequestOptions = {}): Promise<ValidateResult> {
-  return rawRequest(
-    'POST',
-    projectPath(`/api/pipelines/${encodeURIComponent(name)}/validate`, options.projectId),
-    yaml === undefined ? undefined : { yaml },
-  ).then((r) => expectData<ValidateResult>(r))
 }
 
 /** 部署预览（只读）：targets 走请求体（缺省 = 全部 pipeline.targets）。 */
@@ -475,13 +448,6 @@ export function getBootstrapSettings(): Promise<{ default: 'off' | 'normal' | 's
 export function updateBootstrapDefault(defaultIntensity: 'off' | 'normal' | 'strict'): Promise<{ ok: true; default: 'off' | 'normal' | 'strict' }> {
   return rawRequest('PATCH', '/api/bootstrap', { default: defaultIntensity }).then((r) =>
     expectData<{ ok: true; default: 'off' | 'normal' | 'strict' }>(r),
-  )
-}
-
-/** PATCH /api/skills/:name 的 intensity 变体（与启停开关同一端点）。 */
-export function updateSkillIntensity(name: string, intensity: 'normal' | 'strict'): Promise<{ ok: true; name: string; intensity: 'normal' | 'strict' }> {
-  return rawRequest('PATCH', `/api/skills/${encodeURIComponent(name)}`, { intensity }).then((r) =>
-    expectData<{ ok: true; name: string; intensity: 'normal' | 'strict' }>(r),
   )
 }
 

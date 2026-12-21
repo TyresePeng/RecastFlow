@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { compilePipelineManifest, formatPipelineManifest } from '@recastflow/core'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const cli = resolve(here, '../dist/index.js')
@@ -58,4 +59,28 @@ describe('recastflow run --plan (e2e)', () => {
     expect(target.status).toBe(2)
     expect(target.stderr).toContain('not in pipeline targets')
   })
+})
+
+it('uses the same managed state directory across invocations and approves after the manifest is removed', { timeout: 30000 }, () => {
+  const { root, launcher } = fixture()
+  const cwd = join(root, 'project')
+  const location = 'pipelines/demo.manifest.json'
+  const path = join(cwd, location)
+  const scope = ['--cwd', cwd, '--state-dir', join(root, 'managed-state')]
+  const manifest = compilePipelineManifest({ apiVersion: 'caesarflow/v1', name: 'demo', targets: ['claude-code'],
+    inputs: [{ name: 'subject', required: true }],
+    nodes: [{ id: 'check', type: 'command', command: 'node --version' }, { id: 'review', type: 'gate', mode: 'human' }],
+    edges: [['check', 'review']],
+  })
+  writeFileSync(path, formatPipelineManifest(manifest))
+  const start = run(['run', location, '--inputs', '{"subject":"docs"}', ...scope], launcher)
+  expect(start.status, start.stderr).toBe(3)
+  const waiting = JSON.parse(start.stdout)
+  expect(waiting).toMatchObject({ status: 'waiting_approval', inputs: { subject: 'docs' } })
+  rmSync(path)
+  const approve = run(['runs', 'approve', waiting.id, ...scope], launcher)
+  expect(approve.status, approve.stderr).toBe(0)
+  expect(JSON.parse(approve.stdout)).toMatchObject({ status: 'succeeded', manifest: { manifestHash: manifest.manifestHash } })
+  const events = run(['runs', 'events', waiting.id, ...scope], launcher)
+  expect(JSON.parse(events.stdout)).toContainEqual(expect.objectContaining({ kind: 'approval', text: 'approved', task: 'review' }))
 })

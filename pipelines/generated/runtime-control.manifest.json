@@ -1,0 +1,390 @@
+{
+  "ir": {
+    "apiVersion": "caesarflow/v1",
+    "env": [
+      {
+        "name": "CI",
+        "required": false
+      }
+    ],
+    "inputs": [
+      {
+        "description": "Services to inspect",
+        "name": "services",
+        "required": true,
+        "type": "list"
+      },
+      {
+        "default": "main",
+        "description": "Source branch",
+        "name": "branch",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "irHash": "6235fee6d9d1c24a30304aab66591fa4baf1071694d1ab49b9e69ff3c80424cb",
+    "maxParallel": 4,
+    "name": "runtime-control",
+    "scopes": {
+      "inspect-one": {
+        "edges": [
+          {
+            "from": "inspect-service",
+            "label": "checks passed",
+            "to": "approve-service",
+            "when": "on-success"
+          },
+          {
+            "from": "inspect-service",
+            "label": "checks failed",
+            "to": "record-failure",
+            "when": "on-failure"
+          }
+        ],
+        "nodes": [
+          {
+            "continueOnError": false,
+            "deps": [],
+            "executor": "command",
+            "id": "inspect-service",
+            "outputs": [],
+            "retry": {
+              "backoffMs": 0,
+              "max": 0,
+              "on": "always"
+            },
+            "spec": {
+              "command": "pnpm test"
+            },
+            "verify": [
+              "pnpm test"
+            ]
+          },
+          {
+            "continueOnError": false,
+            "deps": [
+              "inspect-service"
+            ],
+            "executor": "gate",
+            "id": "approve-service",
+            "outputs": [],
+            "retry": {
+              "backoffMs": 0,
+              "max": 0,
+              "on": "always"
+            },
+            "spec": {
+              "mode": "human"
+            },
+            "verify": []
+          },
+          {
+            "continueOnError": false,
+            "deps": [
+              "inspect-service"
+            ],
+            "executor": "skill",
+            "id": "record-failure",
+            "outputs": [],
+            "retry": {
+              "backoffMs": 0,
+              "max": 0,
+              "on": "always"
+            },
+            "spec": {
+              "template": "code-review"
+            },
+            "verify": []
+          }
+        ]
+      },
+      "stabilize-one": {
+        "edges": [
+          {
+            "from": "repair-service",
+            "to": "test-service",
+            "when": "always"
+          }
+        ],
+        "nodes": [
+          {
+            "continueOnError": true,
+            "deps": [],
+            "executor": "agent",
+            "id": "repair-service",
+            "outputs": [],
+            "retry": {
+              "backoffMs": 0,
+              "max": 0,
+              "on": "always"
+            },
+            "spec": {
+              "instructions": "Repair the current service",
+              "template": "implementer"
+            },
+            "verify": []
+          },
+          {
+            "continueOnError": false,
+            "deps": [
+              "repair-service"
+            ],
+            "executor": "command",
+            "id": "test-service",
+            "outputs": [],
+            "retry": {
+              "backoffMs": 0,
+              "max": 0,
+              "on": "always"
+            },
+            "spec": {
+              "command": "pnpm test"
+            },
+            "verify": [
+              "pnpm test"
+            ]
+          }
+        ]
+      }
+    },
+    "top": {
+      "edges": [
+        {
+          "from": "prepare",
+          "to": "inspect-services",
+          "when": "always"
+        },
+        {
+          "from": "inspect-services",
+          "to": "stabilize",
+          "when": "always"
+        }
+      ],
+      "nodes": [
+        {
+          "continueOnError": false,
+          "deps": [],
+          "executor": "agent",
+          "id": "prepare",
+          "outputs": [
+            "manifest"
+          ],
+          "retry": {
+            "backoffMs": 1000,
+            "max": 2,
+            "on": "transient"
+          },
+          "spec": {
+            "instructions": "Prepare ${input.branch} for service checks",
+            "template": "planner"
+          },
+          "timeoutMs": 600000,
+          "verify": [
+            "pnpm lint"
+          ]
+        },
+        {
+          "continueOnError": false,
+          "deps": [
+            "prepare"
+          ],
+          "executor": "foreach",
+          "id": "inspect-services",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "as": "service",
+            "body": "inspect-one",
+            "maxParallel": 2,
+            "over": "services"
+          },
+          "verify": []
+        },
+        {
+          "continueOnError": false,
+          "deps": [
+            "inspect-services"
+          ],
+          "executor": "loop",
+          "id": "stabilize",
+          "outputs": [],
+          "retry": {
+            "backoffMs": 0,
+            "max": 0,
+            "on": "always"
+          },
+          "spec": {
+            "body": "stabilize-one",
+            "max": 3,
+            "until": {
+              "node": "test-service",
+              "verify": "pass"
+            }
+          },
+          "verify": []
+        }
+      ]
+    },
+    "verify": [
+      "pnpm lint",
+      "pnpm test"
+    ]
+  },
+  "manifestHash": "e2e865f8220372fd67c21c05f335259d2dbdee5eb82276bdf40d8d03f3d016fe",
+  "manifestVersion": "recastflow.pipeline/v1",
+  "pipeline": {
+    "apiVersion": "caesarflow/v1",
+    "description": "Runtime fields, one-level groups, foreach, and loop",
+    "edges": [
+      [
+        "prepare",
+        "inspect-services"
+      ],
+      [
+        "inspect-services",
+        "stabilize"
+      ]
+    ],
+    "env": [
+      {
+        "description": "CI environment marker",
+        "name": "CI"
+      }
+    ],
+    "groups": [
+      {
+        "description": "Inspect one service and approve successful results",
+        "edges": [
+          {
+            "from": "inspect-service",
+            "label": "checks passed",
+            "to": "approve-service",
+            "when": "on-success"
+          },
+          {
+            "from": "inspect-service",
+            "label": "checks failed",
+            "to": "record-failure",
+            "when": "on-failure"
+          }
+        ],
+        "id": "inspect-one",
+        "nodes": [
+          {
+            "command": "pnpm test",
+            "id": "inspect-service",
+            "type": "command",
+            "verify": [
+              "pnpm test"
+            ]
+          },
+          {
+            "id": "approve-service",
+            "mode": "human",
+            "type": "gate"
+          },
+          {
+            "id": "record-failure",
+            "template": "code-review",
+            "type": "skill"
+          }
+        ]
+      },
+      {
+        "edges": [
+          [
+            "repair-service",
+            "test-service"
+          ]
+        ],
+        "id": "stabilize-one",
+        "nodes": [
+          {
+            "continueOnError": true,
+            "id": "repair-service",
+            "instructions": "Repair the current service",
+            "template": "implementer",
+            "type": "agent"
+          },
+          {
+            "command": "pnpm test",
+            "id": "test-service",
+            "type": "command",
+            "verify": [
+              "pnpm test"
+            ]
+          }
+        ]
+      }
+    ],
+    "inputs": [
+      {
+        "description": "Services to inspect",
+        "name": "services",
+        "required": true,
+        "type": "list"
+      },
+      {
+        "default": "main",
+        "description": "Source branch",
+        "name": "branch"
+      }
+    ],
+    "maxParallel": 4,
+    "name": "runtime-control",
+    "nodes": [
+      {
+        "id": "prepare",
+        "instructions": "Prepare ${input.branch} for service checks",
+        "outputs": [
+          {
+            "description": "Prepared service manifest",
+            "name": "manifest",
+            "type": "json"
+          }
+        ],
+        "retry": {
+          "backoffMs": 1000,
+          "max": 2,
+          "on": "transient"
+        },
+        "template": "planner",
+        "timeoutMs": 600000,
+        "type": "agent",
+        "verify": [
+          "pnpm lint"
+        ]
+      },
+      {
+        "as": "service",
+        "body": "inspect-one",
+        "id": "inspect-services",
+        "maxParallel": 2,
+        "over": "services",
+        "type": "foreach"
+      },
+      {
+        "body": "stabilize-one",
+        "id": "stabilize",
+        "max": 3,
+        "type": "loop",
+        "until": {
+          "node": "test-service",
+          "verify": "pass"
+        }
+      }
+    ],
+    "targets": [
+      "claude-code",
+      "opencode"
+    ],
+    "verify": [
+      "pnpm lint",
+      "pnpm test"
+    ]
+  }
+}

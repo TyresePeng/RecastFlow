@@ -22,7 +22,13 @@ const pipeline: Pipeline = {
   edges: [['prepare', 'publish']],
 }
 
-function rewriteManifest(mutate: (value: Record<string, any>) => void): string {
+type MutableManifest = Record<string, unknown> & {
+  pipeline: Pipeline
+  ir: Record<string, unknown>
+  manifestHash: string
+}
+
+function rewriteManifest(mutate: (value: MutableManifest) => void): string {
   const value = JSON.parse(formatPipelineManifest(compilePipelineManifest(pipeline)))
   mutate(value)
   return JSON.stringify(value)

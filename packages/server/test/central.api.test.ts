@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -6,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import { projectIdForRoot } from '@recastflow/core'
+import { compilePipelineManifest, formatPipelineManifest, projectIdForRoot } from '@recastflow/core'
 import type { CliId } from '@recastflow/core'
 import { buildServer } from '../src/server.js'
 
@@ -33,6 +34,17 @@ const pipelineYaml = (name: string): string => [
 
 const event = (value: unknown): string => JSON.stringify(value)
 const start = (ts: number, pipeline: string): string => event({ ts, event: 'session_start', pipeline, cli: 'claude-code' })
+
+function seedManifest(root: string, name: string, description?: string) {
+  const manifest = compilePipelineManifest({
+    apiVersion: 'caesarflow/v1', name, description, targets: ['claude-code', 'opencode'],
+    nodes: [{ id: 'review', type: 'agent', template: 'spec-writer' }],
+  })
+  const directory = join(root, 'pipelines', 'generated')
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, `${name}.manifest.json`), formatPipelineManifest(manifest))
+  return manifest
+}
 
 function seedProject(directoryName: string, pipelineName: string, sessionId: string, events: string[]): Fixture {
   const root = join(dataRoot, 'workspaces', directoryName)
@@ -319,36 +331,27 @@ describe('adapter capabilities endpoint', () => {
   })
 })
 
-describe('central global library (pipelines/skills independent of projects)', () => {
-  it('lists, creates, edits and deletes the global library without any projectId, importing project-local assets', async () => {
-    const a = seedProject('Alpha', 'alpha', 'a', [start(1, 'alpha')])
-    const b = seedProject('Beta', 'beta', 'b', [start(2, 'beta')])
+describe('central project manifests and global skill library', () => {
+  it('scopes same-name manifests by project and never falls back to legacy YAML', async () => {
+    const a = seedProject('Alpha', 'shared', 'a', [start(1, 'shared')])
+    const b = seedProject('Beta', 'shared', 'b', [start(2, 'shared')])
+    const manifestA = seedManifest(a.root, 'shared', 'Alpha definition')
+    const manifestB = seedManifest(b.root, 'shared', 'Beta definition')
     app = buildServer({ dataRoot, deployRoot: join(dataRoot, 'deploy-home') })
 
-    // 首次列表触发项目本地资产导入：两个项目的 pipeline 都进全局库
-    const list = await app.inject({ method: 'GET', url: '/api/pipelines' })
-    expect(list.statusCode).toBe(200)
-    expect(list.json().map((pipeline: { name: string }) => pipeline.name).sort()).toEqual(['alpha', 'beta'])
-
-    // 库写入落在 dataRoot/pipelines；项目根的旧副本不被触碰
-    const updatedBeta = pipelineYaml('beta') + '\n# library write\n'
-    const put = await app.inject({ method: 'PUT', url: '/api/pipelines/beta', payload: { yaml: updatedBeta } })
-    expect(put.statusCode).toBe(200)
-    expect(readFileSync(join(dataRoot, 'pipelines/beta.cf.yaml'), 'utf8')).toBe(updatedBeta)
-    expect(readFileSync(join(b.root, 'pipelines/beta.cf.yaml'), 'utf8')).toBe(pipelineYaml('beta'))
-
-    // projectId 携带与否都被忽略：寻址恒为全局库
-    const validate = await app.inject({ method: 'POST', url: '/api/pipelines/alpha/validate', payload: { projectId: a.id } })
-    expect(validate.json().ok).toBe(true)
-    const created = await app.inject({ method: 'POST', url: '/api/pipelines', payload: { name: 'extra' } })
-    expect(created.statusCode).toBe(201)
-    expect(readFileSync(join(dataRoot, 'pipelines/extra.cf.yaml'), 'utf8')).toContain('name: extra')
-    const removed = await app.inject({ method: 'DELETE', url: '/api/pipelines/extra' })
-    expect(removed.statusCode).toBe(204)
-
-    // 会话聚合不受库改造影响
-    const sessions = await app.inject({ method: 'GET', url: '/api/sessions' })
-    expect(sessions.json().map((session: { projectId: string }) => session.projectId).sort()).toEqual([a.id, b.id].sort())
+    expect((await app.inject('/api/pipelines')).json()).toEqual([])
+    expect((await app.inject('/api/pipelines/shared')).statusCode).toBe(400)
+    for (const [project, manifest] of [[a, manifestA], [b, manifestB]] as const) {
+      const query = `?projectId=${project.id}`
+      expect((await app.inject(`/api/pipelines${query}`)).json()).toEqual([
+        expect.objectContaining({ name: 'shared', valid: true, manifestHash: manifest.manifestHash }),
+      ])
+      expect((await app.inject(`/api/pipelines/shared${query}`)).json().manifest).toEqual(manifest)
+    }
+    writeFileSync(join(b.root, 'pipelines/generated/shared.manifest.json'), '{broken')
+    expect((await app.inject(`/api/pipelines/shared?projectId=${b.id}`)).statusCode).toBe(422)
+    expect((await app.inject(`/api/pipelines/shared?projectId=${a.id}`)).json().manifest).toEqual(manifestA)
+    expect((await app.inject('/api/legacy-pipelines')).json()).toEqual([])
   })
 
   it('imports project-local skills into the library and deploys them to user-level CLI directories', async () => {
@@ -376,25 +379,14 @@ describe('central global library (pipelines/skills independent of projects)', ()
     expect(existsSync(join(deployRoot, '.claude/skills/my-skill/SKILL.md'))).toBe(true)
   })
 
-  it('maps deploy artifacts to user-level paths and excludes bind-managed observer files', async () => {
-    // agent 节点（引用内置模板 spec-writer）才会编译出 agent/commands 产物；
-    // 纯 gate 节点图对 opencode 零产物，不适合映射断言
-    seedProject('Alpha', 'alpha', 'a', [start(1, 'alpha')])
-    const agentYaml = [
-      'apiVersion: caesarflow/v1',
-      'name: alpha',
-      'targets: [claude-code, opencode]',
-      'nodes:',
-      '  - id: review',
-      '    type: agent',
-      '    template: spec-writer',
-    ].join('\n')
-    writeFileSync(join(dataRoot, 'workspaces/Alpha/pipelines/alpha.cf.yaml'), agentYaml)
+  it('maps project manifest artifacts to user-level paths and excludes bind-managed observer files', async () => {
+    const a = seedProject('Alpha', 'alpha', 'a', [start(1, 'alpha')])
+    const b = seedProject('Beta', 'alpha', 'b', [start(2, 'alpha')])
+    seedManifest(a.root, 'alpha')
+    seedManifest(b.root, 'alpha')
     const deployRoot = join(dataRoot, 'deploy-home')
     app = buildServer({ dataRoot, deployRoot })
-    await app.inject({ method: 'GET', url: '/api/pipelines' })
-
-    const diff = await app.inject({ method: 'POST', url: '/api/pipelines/alpha/diff', payload: {} })
+    const diff = await app.inject({ method: 'POST', url: `/api/pipelines/alpha/diff?projectId=${a.id}` })
     expect(diff.statusCode).toBe(200)
     const plans = diff.json().plans as Array<{ target: string; files: Array<{ path: string }> }>
     const opencodePaths = planPaths(plans, 'opencode')
@@ -408,89 +400,59 @@ describe('central global library (pipelines/skills independent of projects)', ()
     expect(paths.some((path) => path.includes('plugins/caesarflow.ts'))).toBe(false)
     expect(paths.some((path) => path.startsWith('.claude/settings.json') || path.startsWith('.claude/hooks/'))).toBe(false)
 
-    const preview = await app.inject({ method: 'POST', url: '/api/pipelines/alpha/diff' })
-    const deploy = await app.inject({ method: 'POST', url: '/api/pipelines/alpha/deploy', payload: { confirm: true, fingerprint: preview.json().fingerprint } })
+    const payload = { confirm: true, fingerprint: diff.json().fingerprint }
+    const wrongProject = await app.inject({ method: 'POST', url: `/api/pipelines/alpha/deploy?projectId=${b.id}`, payload })
+    expect(wrongProject.statusCode).toBe(409)
+    expect(existsSync(deployRoot)).toBe(false)
+    const deploy = await app.inject({ method: 'POST', url: `/api/pipelines/alpha/deploy?projectId=${a.id}`, payload })
     expect(deploy.statusCode).toBe(200)
     // 计划里的每个文件都真实落在 deployRoot 下
     for (const path of paths) expect(existsSync(join(deployRoot, path))).toBe(true)
+    expect(existsSync(join(a.root, '.claude'))).toBe(false)
   })
 
-  it('returns a revision on GET and rejects stale baseRevision with latest revision/yaml (library file)', async () => {
+  it('exposes existing global YAML only through the read-only migration API', async () => {
     seedProject('Alpha', 'alpha', 'a', [start(1, 'alpha')])
-    app = buildServer({ dataRoot, deployRoot: join(dataRoot, 'deploy-home') })
-    await app.inject({ method: 'GET', url: '/api/pipelines' })
     const file = join(dataRoot, 'pipelines/alpha.cf.yaml')
-    const originalYaml = pipelineYaml('alpha')
-
-    const original = await app.inject({ method: 'GET', url: '/api/pipelines/alpha' })
+    const originalYaml = pipelineYaml('alpha') + '\n# original global content\n'
+    mkdirSync(join(dataRoot, 'pipelines'))
+    writeFileSync(file, originalYaml)
+    app = buildServer({ dataRoot, deployRoot: join(dataRoot, 'deploy-home') })
+    expect((await app.inject('/api/pipelines/alpha')).statusCode).toBe(404)
+    expect((await app.inject('/api/legacy-pipelines')).json()).toEqual([
+      expect.objectContaining({ name: 'alpha', valid: true }),
+    ])
+    const original = await app.inject('/api/legacy-pipelines/alpha')
     expect(original.json()).toEqual({
       yaml: originalYaml,
       name: 'alpha',
       revision: createHash('sha256').update(originalYaml).digest('hex'),
     })
 
-    const externalYaml = originalYaml + '\n# external edit\n'
-    writeFileSync(file, externalYaml)
-    const stale = await app.inject({
-      method: 'PUT',
-      url: '/api/pipelines/alpha',
-      payload: { yaml: originalYaml + '\n# stale overwrite\n', baseRevision: original.json().revision },
-    })
-    expect(stale.statusCode).toBe(409)
-    expect(stale.json()).toEqual({
-      error: 'pipeline revision conflict',
-      revision: createHash('sha256').update(externalYaml).digest('hex'),
-      yaml: externalYaml,
-    })
-    expect(readFileSync(file, 'utf8')).toBe(externalYaml)
-
-    const current = await app.inject({
-      method: 'PUT',
-      url: '/api/pipelines/alpha',
-      payload: { yaml: originalYaml + '\n# intentional overwrite\n', baseRevision: stale.json().revision },
-    })
-    expect(current.statusCode).toBe(200)
-    expect(readFileSync(file, 'utf8')).toContain('intentional overwrite')
+    for (const url of ['/api/pipelines/alpha', '/api/legacy-pipelines/alpha']) {
+      expect((await app.inject({ method: 'PUT', url, payload: { yaml: 'replacement' } })).statusCode).toBe(404)
+      expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(404)
+    }
+    expect(readFileSync(file, 'utf8')).toBe(originalYaml)
   })
 
-  it('keeps the library authoritative over late project-local copies (no re-import over user edits)', async () => {
-    seedProject('Alpha', 'alpha', 'a', [start(1, 'alpha')])
-    app = buildServer({ dataRoot, deployRoot: join(dataRoot, 'deploy-home') })
-    await app.inject({ method: 'GET', url: '/api/pipelines' })
-
-    // 用户在库里改过 alpha；项目根随后被外部改写——再列表不得回冲库
-    const libraryEdit = pipelineYaml('alpha') + '\n# library edit\n'
-    writeFileSync(join(dataRoot, 'pipelines/alpha.cf.yaml'), libraryEdit)
-    await app.inject({ method: 'GET', url: '/api/pipelines' })
-    expect(readFileSync(join(dataRoot, 'pipelines/alpha.cf.yaml'), 'utf8')).toBe(libraryEdit)
-  })
-
-  it('tombstones deleted skills/pipelines so project copies do not resurrect them', async () => {
-    // 项目里同时有 skill 与 pipeline 历史副本；导入后删除 → 再列表不得复活
+  it('tombstones deleted skills so project copies do not resurrect them', async () => {
     const root = join(dataRoot, 'workspaces', 'Tombstoned')
     const id = projectIdForRoot(root)
     mkdirSync(join(root, 'skills', 'my-skill'), { recursive: true })
     writeFileSync(join(root, 'skills', 'my-skill', 'SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nbody\n')
-    mkdirSync(join(root, 'pipelines'), { recursive: true })
-    writeFileSync(join(root, 'pipelines/alpha.cf.yaml'), pipelineYaml('alpha'))
     mkdirSync(join(dataRoot, 'projects', id), { recursive: true })
     writeFileSync(join(dataRoot, 'projects', id, 'project.json'), JSON.stringify({
       id, name: 'Tombstoned', root, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', cli: 'claude-code',
     }))
     app = buildServer({ dataRoot, deployRoot: join(dataRoot, 'deploy-home') })
     await app.inject({ method: 'GET', url: '/api/skills' })
-    await app.inject({ method: 'GET', url: '/api/pipelines' })
-
     const skillDeleted = await app.inject({ method: 'DELETE', url: '/api/skills/my-skill' })
     expect(skillDeleted.statusCode).toBe(204)
-    const pipelineDeleted = await app.inject({ method: 'DELETE', url: '/api/pipelines/alpha' })
-    expect(pipelineDeleted.statusCode).toBe(204)
 
     // 删除后再列表：项目旧副本在，但导入被墓碑拦住
     const skills = await app.inject({ method: 'GET', url: '/api/skills' })
     expect(skills.json().map((s: { name: string }) => s.name)).not.toContain('my-skill')
-    const pipelines = await app.inject({ method: 'GET', url: '/api/pipelines' })
-    expect(pipelines.json().map((p: { name: string }) => p.name)).not.toContain('alpha')
 
     // 同名重建（POST）撤销墓碑：条目恢复且不再被项目副本干扰
     const recreated = await app.inject({ method: 'POST', url: '/api/skills', payload: { name: 'my-skill', body: '---\nname: my-skill\ndescription: recreated\n---\nnew body\n' } })
@@ -668,31 +630,23 @@ describe('central global library (pipelines/skills independent of projects)', ()
     expect(list2.json().find((s: { name: string }) => s.name === 'reborn').enabled).toBe(true)
   })
 
-  it('sets per-skill bootstrap intensity via PATCH and lists it', async () => {
+  it('ignores per-skill legacy policy and rejects row-level changes', async () => {
     mkdirSync(join(dataRoot, 'skills', 'intense'), { recursive: true })
     writeFileSync(join(dataRoot, 'skills/intense/SKILL.md'), '---\nname: intense\ndescription: intense\n---\nbody\n')
     app = buildServer({ dataRoot, deployRoot: join(dataRoot, 'deploy-home') })
 
-    // 缺省 normal；非法档位 / 缺 body / 未知技能 → 400/400/404
-    const list1 = await app.inject({ method: 'GET', url: '/api/skills' })
-    expect(list1.json().find((s: { name: string }) => s.name === 'intense').intensity).toBe('normal')
-    const badValue = await app.inject({ method: 'PATCH', url: '/api/skills/intense', payload: { intensity: 'off' } })
-    expect(badValue.statusCode).toBe(400)
-    const empty = await app.inject({ method: 'PATCH', url: '/api/skills/intense', payload: {} })
-    expect(empty.statusCode).toBe(400)
-    const unknown = await app.inject({ method: 'PATCH', url: '/api/skills/nope', payload: { intensity: 'strict' } })
-    expect(unknown.statusCode).toBe(404)
-
-    // 设为 strict：响应与列表反映；强度文件落盘
-    const strict = await app.inject({ method: 'PATCH', url: '/api/skills/intense', payload: { intensity: 'strict' } })
-    expect(strict.statusCode).toBe(200)
-    expect(strict.json()).toEqual({ ok: true, name: 'intense', intensity: 'strict' })
-    const list2 = await app.inject({ method: 'GET', url: '/api/skills' })
-    expect(list2.json().find((s: { name: string }) => s.name === 'intense').intensity).toBe('strict')
-    expect(JSON.parse(readFileSync(join(dataRoot, 'library.intensity.json'), 'utf8'))).toEqual({
-      default: 'normal',
-      skills: { intense: 'strict' },
-    })
+    const file = join(dataRoot, 'library.intensity.json')
+    const legacy = JSON.stringify({ default: 'normal', skills: { intense: 'strict' } })
+    writeFileSync(file, legacy)
+    const list = await app.inject('/api/skills')
+    expect(list.json().find((s: { name: string }) => s.name === 'intense')).not.toHaveProperty('intensity')
+    expect((await app.inject('/api/bootstrap')).json()).toEqual({ default: 'normal' })
+    const row = await app.inject({ method: 'PATCH', url: '/api/skills/intense', payload: { intensity: 'strict' } })
+    expect(row.statusCode).toBe(400)
+    expect(readFileSync(file, 'utf8')).toBe(legacy)
+    const global = await app.inject({ method: 'PATCH', url: '/api/bootstrap', payload: { default: 'strict' } })
+    expect(global.statusCode).toBe(200)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ version: 2, intensity: 'strict' })
   })
 
   it('manages the global bootstrap default via /api/bootstrap', async () => {
@@ -708,6 +662,28 @@ describe('central global library (pipelines/skills independent of projects)', ()
     expect(after.json()).toEqual({ default: 'off' })
   })
 
+  it('upgrades an installed legacy Claude hook before saving off', async () => {
+    const home = join(dataRoot, 'deploy-home')
+    const script = join(dataRoot, 'runtime', 'bootstrap.mjs')
+    mkdirSync(join(dataRoot, 'runtime'))
+    mkdirSync(join(home, '.claude', 'skills', 'local-test'), { recursive: true })
+    writeFileSync(join(home, '.claude', 'skills', 'local-test', 'SKILL.md'), '# Local test')
+    writeFileSync(script, '// caesarflow:bootstrap\nconsole.log("legacy injection")\n')
+    const settings = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: process.execPath,
+      args: [script, '--caesarflow:bootstrap'],
+    }] }] } })
+    const settingsFile = join(home, '.claude', 'settings.json')
+    writeFileSync(settingsFile, settings)
+    app = buildServer({ dataRoot, deployRoot: home })
+    const response = await app.inject({ method: 'PATCH', url: '/api/bootstrap', payload: { default: 'off' } })
+    expect(response.statusCode).toBe(200)
+    const output = execFileSync(process.execPath, [script], { encoding: 'utf8', env: {
+      ...process.env, HOME: home, USERPROFILE: home, CAESARFLOW_HOME: dataRoot,
+    } })
+    expect(output).toBe('')
+    expect(readFileSync(settingsFile, 'utf8')).toBe(settings)
+  })
+
   it('deploy routes keep the opencode AGENTS.md bootstrap block in sync', async () => {
     mkdirSync(join(dataRoot, 'skills', 'sample-update'), { recursive: true })
     writeFileSync(join(dataRoot, 'skills/sample-update/SKILL.md'), '---\nname: sample-update\ndescription: sample update flow\n---\nbody\n')
@@ -721,8 +697,20 @@ describe('central global library (pipelines/skills independent of projects)', ()
     expect(readFileSync(agents, 'utf8')).toContain('- sample-update: sample update flow')
 
     // 强度 strict → MUST 措辞出现在托管段
-    await app.inject({ method: 'PATCH', url: '/api/skills/sample-update', payload: { intensity: 'strict' } })
+    await app.inject({ method: 'PATCH', url: '/api/bootstrap', payload: { default: 'strict' } })
     expect(readFileSync(agents, 'utf8')).toContain('MUST invoke')
+
+    const state = async () => (await app!.inject('/api/skills')).json().find((s: { name: string }) => s.name === 'sample-update')
+    expect((await state()).deployment).toEqual(expect.arrayContaining([
+      { target: 'claude-code', artifact: 'current', injection: 'channel-unavailable' },
+      { target: 'opencode', artifact: 'current', injection: 'configured' },
+    ]))
+    writeFileSync(agents, 'User instructions\n\n' + readFileSync(agents, 'utf8').replace('MUST invoke', 'stale policy'))
+    expect((await state()).deployment).toContainEqual({ target: 'opencode', artifact: 'current', injection: 'stale' })
+    const repaired = await app.inject({ method: 'POST', url: '/api/skills/sample-update/deploy', payload: { targets: ['opencode'] } })
+    expect(repaired.json().unchanged).toBe(true)
+    expect(readFileSync(agents, 'utf8')).toMatch(/^User instructions/)
+    expect((await state()).deployment).toContainEqual({ target: 'opencode', artifact: 'current', injection: 'configured' })
 
     // 默认档 off → 列表抑制（占位文案）
     await app.inject({ method: 'PATCH', url: '/api/bootstrap', payload: { default: 'off' } })

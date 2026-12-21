@@ -42,6 +42,7 @@ function makeRouter(): Router {
       { path: '/pipelines/:name', component: CountingView },
       { path: '/sessions', component: CountingView },
       { path: '/sessions/:id', component: CountingView },
+      { path: '/runs', component: CountingView },
       { path: '/skills', component: CountingView },
     ],
   })
@@ -81,11 +82,12 @@ describe('App shell', () => {
     expect(wrapper.find('[data-testid="nav-logo"]').text()).toBe('RecastFlow')
     const links = wrapper.findAll('.nav-item')
     // 导航文案中文化：概览 / 流水线 / 运行会话 / 技能库（text 含装饰图标，取标签 span）
-    expect(links.map(a => a.find('.nav-label').text())).toEqual(['概览', '流水线', '运行会话', '技能库'])
+    expect(links.map(a => a.find('.nav-label').text())).toEqual(['概览', '流水线', '运行会话', '托管运行', '技能库'])
     expect(links[0]?.attributes('href')).toBe('/')
     expect(links[1]?.attributes('href')).toBe('/pipelines')
     expect(links[2]?.attributes('href')).toBe('/sessions')
-    expect(links[3]?.attributes('href')).toBe('/skills')
+    expect(links[3]?.attributes('href')).toBe('/runs')
+    expect(links[4]?.attributes('href')).toBe('/skills')
   })
 
   it('probes health and shows the online indicator', async () => {

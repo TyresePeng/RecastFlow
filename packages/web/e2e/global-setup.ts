@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildServer } from '@recastflow/server/server'
+import { compilePipelineManifest, formatPipelineManifest, loadPipeline } from '@recastflow/core'
 
 /** web 构建产物目录（相对本文件定位，与 vite.config 的 webDist 判据一致）。 */
 const webDist = fileURLToPath(new URL('../dist', import.meta.url))
@@ -36,6 +37,7 @@ const DEMO_YAML = [
   'apiVersion: caesarflow/v1',
   'name: demo',
   'targets: [claude-code]',
+  'inputs: [{name: subject, type: string, required: true}]',
   'nodes:',
   '  - id: start',
   '    type: command',
@@ -51,6 +53,15 @@ const DEMO_YAML = [
   '  - [review, finish]',
   '',
 ].join('\n')
+
+function seedPipeline(root: string, yaml: string) {
+  const loaded = loadPipeline(yaml)
+  if (!loaded.ok) throw new Error(loaded.error)
+  const manifest = compilePipelineManifest(loaded.pipeline)
+  const generated = join(root, 'pipelines', 'generated')
+  mkdirSync(generated, { recursive: true })
+  writeFileSync(join(generated, `${manifest.pipeline.name}.manifest.json`), formatPipelineManifest(manifest))
+}
 
 /** 第二项目夹具：单节点 command pipeline——多根注册 + 切换冒烟的最小输入。 */
 const BETA_YAML = [
@@ -76,6 +87,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   mkdirSync(join(projectRoot, 'pipelines'), { recursive: true })
   mkdirSync(join(projectRoot, '.caesarflow', 'sessions'), { recursive: true })
   writeFileSync(join(projectRoot, 'pipelines', 'demo.cf.yaml'), DEMO_YAML)
+  seedPipeline(projectRoot, DEMO_YAML)
 
   // 第二项目根（Plan 5 Task 5）：嵌套在主根下随主根 teardown 一起清理，经
   // buildServer 的 projects 选项注册为可切换多根（id = 目录名 project-b）。
@@ -83,6 +95,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const projectB = join(projectRoot, 'project-b')
   mkdirSync(join(projectB, 'pipelines'), { recursive: true })
   writeFileSync(join(projectB, 'pipelines', 'beta.cf.yaml'), BETA_YAML)
+  seedPipeline(projectB, BETA_YAML)
 
   const app = buildServer({ projectRoot, webDist, projects: [projectB] })
   await app.listen({ port: 0, host: '127.0.0.1' })

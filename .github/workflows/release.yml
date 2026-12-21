@@ -49,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           version="$RELEASE_VERSION"
-          packages=(core adapters server cli)
+          packages=(core compiler adapters runtime server cli)
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Version '$version' must have the form 1.0.1."
             exit 1
@@ -88,7 +88,7 @@ jobs:
               node -e '
                 const { readFileSync, writeFileSync } = require("node:fs")
                 const [version] = process.argv.slice(1)
-                for (const name of ["core", "adapters", "server", "cli"]) {
+                for (const name of ["core", "compiler", "adapters", "runtime", "server", "cli"]) {
                   const file = `packages/${name}/package.json`
                   const text = readFileSync(file, "utf8")
                   writeFileSync(file, text.replace(/("version":\s*")[^"]+(")/, `$1${version}$2`))
@@ -115,7 +115,7 @@ jobs:
           version="$RELEASE_VERSION"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          files=(packages/core/package.json packages/adapters/package.json packages/server/package.json packages/cli/package.json)
+          files=(packages/core/package.json packages/compiler/package.json packages/adapters/package.json packages/runtime/package.json packages/server/package.json packages/cli/package.json)
           if [ -n "$(git status --porcelain -- "${files[@]}")" ]; then
             git add "${files[@]}"
             git commit -m "Release v$version"
@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           version="$RELEASE_VERSION"
           # Each package depends on the ones before it, so publish in this order.
-          for package in core adapters server cli; do
+          for package in core compiler adapters runtime server cli; do
             if npm view "@recastflow/$package@$version" version >/dev/null 2>&1; then
               echo "@recastflow/$package@$version is already on npm, skipping it."
               continue

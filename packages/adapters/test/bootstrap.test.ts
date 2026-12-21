@@ -9,6 +9,7 @@ import {
   BOOTSTRAP_MJS_SOURCE,
   BOOTSTRAP_STATE_FILE,
   MAX_BOOTSTRAP_SKILLS,
+  inspectBootstrap,
   readBootstrapState,
   removeOpencodeBootstrap,
   renderBootstrapContext,
@@ -39,22 +40,23 @@ const deploySkill = (name: string, description: string) => {
 }
 
 describe('readBootstrapState / writeBootstrapState', () => {
-  it('missing file falls back to { default: normal, skills: {} }', () => {
-    expect(readBootstrapState(dataRoot)).toEqual({ default: 'normal', skills: {} })
+  it('missing file falls back to normal without writing a policy', () => {
+    expect(readBootstrapState(dataRoot)).toEqual({ default: 'normal' })
+    expect(existsSync(join(dataRoot, BOOTSTRAP_STATE_FILE))).toBe(false)
   })
   it('corrupt JSON falls back to defaults (state files never block the main flow)', () => {
     writeFileSync(join(dataRoot, BOOTSTRAP_STATE_FILE), '{oops', 'utf8')
-    expect(readBootstrapState(dataRoot)).toEqual({ default: 'normal', skills: {} })
+    expect(readBootstrapState(dataRoot)).toEqual({ default: 'normal' })
   })
-  it('round-trips and drops invalid entries', () => {
-    writeBootstrapState(dataRoot, { default: 'off', skills: { alpha: 'strict' } })
-    expect(readBootstrapState(dataRoot)).toEqual({ default: 'off', skills: { alpha: 'strict' } })
-    writeFileSync(join(dataRoot, BOOTSTRAP_STATE_FILE), JSON.stringify({
-      default: 'weird',
-      skills: { alpha: 'strict', beta: 'off', gamma: 'normal' },
-    }), 'utf8')
-    // 'weird' → normal 兜底；beta 的非法档位被丢弃
-    expect(readBootstrapState(dataRoot)).toEqual({ default: 'normal', skills: { alpha: 'strict', gamma: 'normal' } })
+  it('ignores legacy overrides on read and migrates only on explicit write', () => {
+    const file = join(dataRoot, BOOTSTRAP_STATE_FILE)
+    const legacy = JSON.stringify({ default: 'strict', skills: { alpha: 'normal' } })
+    writeFileSync(file, legacy)
+    expect(readBootstrapState(dataRoot)).toEqual({ default: 'strict' })
+    expect(readFileSync(file, 'utf8')).toBe(legacy)
+    writeBootstrapState(dataRoot, { default: 'off' })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ version: 2, intensity: 'off' })
+    expect(readBootstrapState(dataRoot)).toEqual({ default: 'off' })
   })
 })
 
@@ -63,15 +65,15 @@ describe('resolveBootstrapSkills', () => {
     { name: 'beta', description: 'beta skill' },
     { name: 'alpha', description: 'alpha skill' },
   ]
-  it('default off → empty list even with skill overrides (off wins)', () => {
-    const resolved = resolveBootstrapSkills({ default: 'off', skills: { alpha: 'strict' } }, deployed)
+  it('global off yields no injected skills', () => {
+    const resolved = resolveBootstrapSkills({ default: 'off' }, deployed)
     expect(resolved).toEqual([])
   })
-  it('global default applies; skill override wins; output sorted by name', () => {
-    const resolved = resolveBootstrapSkills({ default: 'normal', skills: { alpha: 'strict' } }, deployed)
+  it('applies one policy to all skills in name order', () => {
+    const resolved = resolveBootstrapSkills({ default: 'strict' }, deployed)
     expect(resolved).toEqual([
       { name: 'alpha', description: 'alpha skill', intensity: 'strict' },
-      { name: 'beta', description: 'beta skill', intensity: 'normal' },
+      { name: 'beta', description: 'beta skill', intensity: 'strict' },
     ])
   })
 })
@@ -175,18 +177,36 @@ describe('syncOpencodeBootstrap', () => {
   })
   it('intensity state file drives grouping (strict → MUST wording)', () => {
     deploySkill('sample-update', 'd')
-    writeBootstrapState(dataRoot, { default: 'normal', skills: { 'sample-update': 'strict' } })
+    writeBootstrapState(dataRoot, { default: 'strict' })
     syncOpencodeBootstrap({ home: root, dataRoot })
     expect(readFileSync(join(root, '.config', 'opencode', 'AGENTS.md'), 'utf8'))
       .toContain('MUST invoke before any response')
   })
   it('default off → placeholder (deployed skills exist but list suppressed)', () => {
     deploySkill('sample-update', 'd')
-    writeBootstrapState(dataRoot, { default: 'off', skills: {} })
+    writeBootstrapState(dataRoot, { default: 'off' })
     syncOpencodeBootstrap({ home: root, dataRoot })
     const text = readFileSync(join(root, '.config', 'opencode', 'AGENTS.md'), 'utf8')
     expect(text).not.toContain('- sample-update:')
     expect(text).toContain('disabled or no skills are deployed yet')
+  })
+})
+
+describe('inspectBootstrap', () => {
+  it('checks the owned Claude SessionStart binding and reports an old hook as stale', () => {
+    const settings = join(root, '.claude', 'settings.json')
+    const hook = join(dataRoot, 'runtime', 'bootstrap.mjs')
+    mkdirSync(join(root, '.claude'), { recursive: true })
+    mkdirSync(join(dataRoot, 'runtime'), { recursive: true })
+    writeFileSync(hook, '// older bootstrap implementation\n')
+    const inspect = () => inspectBootstrap(root, dataRoot, { default: 'strict' })['claude-code']
+    const entry = { hooks: [{ type: 'command', command: `node "${hook}" --caesarflow:bootstrap` }] }
+    writeFileSync(settings, JSON.stringify({ hooks: { PostToolUse: [entry] }, description: 'bootstrap.mjs' }))
+    expect(inspect()).toMatchObject({ installed: false, stale: false })
+    writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [entry] } }))
+    expect(inspect()).toMatchObject({ installed: true, stale: true })
+    writeFileSync(hook, BOOTSTRAP_MJS_SOURCE)
+    expect(inspect()).toMatchObject({ installed: true, stale: false })
   })
 })
 
@@ -250,7 +270,7 @@ describe('BOOTSTRAP_MJS_SOURCE (generated hook script)', () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
-  it('intensity state file respected: default off → silent; strict override → MUST wording', () => {
+  it('is silent when off, ignores legacy overrides, and uses the migrated global intensity', () => {
     const home = makeHome()
     try {
       const dir = join(home, '.claude', 'skills', 'sample-update')
@@ -260,8 +280,10 @@ describe('BOOTSTRAP_MJS_SOURCE (generated hook script)', () => {
       writeFileSync(join(home, '.caesarflow', BOOTSTRAP_STATE_FILE), JSON.stringify({ default: 'off', skills: {} }), 'utf8')
       expect(runHook(home)).toBe('')
       writeFileSync(join(home, '.caesarflow', BOOTSTRAP_STATE_FILE), JSON.stringify({ default: 'normal', skills: { 'sample-update': 'strict' } }), 'utf8')
-      const out = JSON.parse(runHook(home)) as { hookSpecificOutput: { additionalContext: string } }
-      expect(out.hookSpecificOutput.additionalContext).toContain('MUST invoke')
+      expect(runHook(home)).toContain('Before starting a task')
+      expect(runHook(home)).not.toContain('MUST invoke')
+      writeBootstrapState(join(home, '.caesarflow'), { default: 'strict' })
+      expect(runHook(home)).toContain('MUST invoke')
     } finally {
       rmSync(home, { recursive: true, force: true })
     }

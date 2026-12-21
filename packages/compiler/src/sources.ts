@@ -1,5 +1,5 @@
-import { readFile, readdir } from 'node:fs/promises'
-import { join, relative, resolve, sep } from 'node:path'
+import { readFile, readdir, stat } from 'node:fs/promises'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tsImport } from 'tsx/esm/api'
 import {
@@ -39,12 +39,31 @@ function failure(source: PipelineSource, code: SourceDiagnostic['code'], message
   return { ok: false, source, diagnostics: [{ source: source.file, code, message }] }
 }
 
+async function findSourceTsconfig(file: string): Promise<string | false> {
+  let directory = dirname(file)
+  for (;;) {
+    const config = join(directory, 'tsconfig.json')
+    try {
+      if ((await stat(config)).isFile()) return config
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    const parent = dirname(directory)
+    if (parent === directory) return false
+    directory = parent
+  }
+}
+
 async function loadTypeScript(source: Extract<PipelineSource, { kind: 'typescript' }>): Promise<SourceLoadResult> {
   let module: Record<string, unknown>
   try {
-    const url = pathToFileURL(resolve(source.file))
+    const file = resolve(source.file)
+    const url = pathToFileURL(file)
     url.searchParams.set('recastflowCompile', `${Date.now()}-${importSequence++}`)
-    module = await tsImport(url.href, import.meta.url) as Record<string, unknown>
+    module = await tsImport(url.href, {
+      parentURL: import.meta.url,
+      tsconfig: await findSourceTsconfig(file),
+    }) as Record<string, unknown>
   } catch (error) {
     return failure(source, 'LOAD_FAILED', `Failed to load ${source.file}: ${errorMessage(error)}`)
   }

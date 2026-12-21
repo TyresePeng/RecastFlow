@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
+import { compilePipelineManifest, formatPipelineManifest } from '@recastflow/core'
 import { buildServer } from '../src/server.js'
 
 let rootA: string
@@ -32,30 +33,26 @@ const SESSION_START = (ts: number, pipeline: string): string =>
 const NODE_START = (ts: number, node: string): string =>
   JSON.stringify({ ts, event: 'node_start', node })
 
-/** 最小合法 pipeline yaml：单 gate 节点（单节点图豁免孤儿检测，warnings 为空） */
-const pipelineYaml = (name: string): string =>
-  [
-    'apiVersion: caesarflow/v1',
-    `name: ${name}`,
-    'targets: [claude-code]',
-    'nodes:',
-    '  - id: review',
-    '    type: gate',
-    '    mode: human',
-  ].join('\n')
+function seedManifest(root: string, name: string): void {
+  const dir = join(root, 'pipelines', 'generated')
+  mkdirSync(dir, { recursive: true })
+  const manifest = compilePipelineManifest({
+    apiVersion: 'caesarflow/v1', name, targets: ['claude-code'],
+    nodes: [{ id: 'review', type: 'gate', mode: 'human' }],
+  })
+  writeFileSync(join(dir, `${name}.manifest.json`), formatPipelineManifest(manifest))
+}
 
 beforeEach(() => {
   rootA = mkdtempSync(join(tmpdir(), 'cf-proj-a-'))
   rootB = mkdtempSync(join(tmpdir(), 'cf-proj-b-'))
   rootC = mkdtempSync(join(tmpdir(), 'cf-proj-c-'))
   // A：主根，pipelines + sessions 双备（activate 前列表有数据可断言）
-  mkdirSync(join(rootA, 'pipelines'), { recursive: true })
-  writeFileSync(join(rootA, 'pipelines/alpha.cf.yaml'), pipelineYaml('alpha'))
+  seedManifest(rootA, 'alpha')
   mkdirSync(SESSIONS_DIR(rootA), { recursive: true })
   writeFileSync(join(SESSIONS_DIR(rootA), 'sa.jsonl'), [SESSION_START(1, 'alpha-flow'), NODE_START(2, 'plan')].join('\n'))
   // B：候选根，不同 pipeline + 不同 session（activate 后数据源必须换成 B）
-  mkdirSync(join(rootB, 'pipelines'), { recursive: true })
-  writeFileSync(join(rootB, 'pipelines/beta.cf.yaml'), pipelineYaml('beta'))
+  seedManifest(rootB, 'beta')
   mkdirSync(SESSIONS_DIR(rootB), { recursive: true })
   writeFileSync(join(SESSIONS_DIR(rootB), 'sb.jsonl'), [SESSION_START(1, 'beta-flow'), NODE_START(2, 'impl')].join('\n'))
   // C：候选根但不建 pipelines/ 目录（valid:false）

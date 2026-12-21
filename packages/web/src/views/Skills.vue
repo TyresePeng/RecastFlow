@@ -79,7 +79,6 @@ import {
   updateSkill,
   updateSkillCategory,
   updateSkillEnabled,
-  updateSkillIntensity,
   type GitHubImportResult,
   type SkillSummary,
   type SkillsDeployRunResult,
@@ -138,7 +137,6 @@ const filterSource = ref<'all' | 'builtin' | 'manual' | 'imported'>('all')
 /** 来源仓库（owner/repo 字符串）——从 origin 动态聚合，按导入出处筛选。 */
 const filterRepo = ref<string>('all')
 const filterStatus = ref<'all' | 'enabled' | 'disabled'>('all')
-const filterIntensity = ref<'all' | 'normal' | 'strict'>('all')
 
 const SOURCE_OPTIONS = [
   { value: 'all', label: '全部' },
@@ -153,11 +151,6 @@ const STATUS_OPTIONS = [
   { value: 'disabled', label: '已禁用' },
 ] as const
 
-const INTENSITY_OPTIONS = [
-  { value: 'all', label: '全部' },
-  { value: 'normal', label: '温和' },
-  { value: 'strict', label: '严格' },
-] as const
 
 /** 派生来源：内置 / 手动（本地且无 origin）/ 导入（本地且有 origin）。 */
 function derivedSource(s: SkillSummary): 'builtin' | 'manual' | 'imported' {
@@ -206,7 +199,6 @@ const visibleItems = computed<SkillSummary[]>(() => {
     if (filterRepo.value !== 'all' && (s.origin === undefined || originLabel(s) !== filterRepo.value)) return false
     if (filterStatus.value === 'enabled' && s.enabled === false) return false
     if (filterStatus.value === 'disabled' && s.enabled !== false) return false
-    if (filterIntensity.value !== 'all' && (s.intensity ?? 'normal') !== filterIntensity.value) return false
     return true
   })
 })
@@ -232,7 +224,7 @@ const page = ref(1)
 const totalPages = computed<number>(() => Math.max(1, Math.ceil(visibleItems.value.length / PAGE_SIZE)))
 
 /** 搜索词/任一筛选变化即回第一页（结果集变了，旧页位不再有意义）。 */
-watch([search, filterCategory, filterSource, filterRepo, filterStatus, filterIntensity], () => {
+watch([search, filterCategory, filterSource, filterRepo, filterStatus], () => {
   page.value = 1
 })
 
@@ -487,24 +479,6 @@ async function onCategorySave(s: SkillSummary): Promise<void> {
   }
 }
 
-// —— 自动引导强度（技能级覆盖） ——
-/** 行内强度切换：normal↔strict（explicit override；回执为准写回本地状态，
- * 不整表刷新）。与启停共用 toggling 单飞门禁。 */
-async function onToggleIntensity(s: SkillSummary): Promise<void> {
-  if (toggling.value !== null) return
-  const next = (s.intensity ?? 'normal') === 'normal' ? 'strict' : 'normal'
-  toggling.value = s.name
-  toggleError.value = null
-  try {
-    const r = await updateSkillIntensity(s.name, next)
-    s.intensity = r.intensity
-  } catch (e) {
-    toggleError.value = describeError(e, '切换强度失败')
-  } finally {
-    toggling.value = null
-  }
-}
-
 // —— 自动引导全局设置（部署面板内）——
 /** 全局默认档：off = 一键关闭注入（技能级覆盖也失效）。旧 server / 项目
  * 模式无 /api/bootstrap 端点 → 隐藏设置区（bootstrapAvailable 门）。 */
@@ -518,6 +492,7 @@ const bootstrapDefault = ref<'off' | 'normal' | 'strict'>('normal')
 const bootstrapAvailable = ref(true)
 const bootstrapSaving = ref(false)
 const bootstrapError = ref<string | null>(null)
+const hasDeploymentStatus = () => items.value.some(skill => skill.deployment !== undefined)
 
 async function loadBootstrap(): Promise<void> {
   try {
@@ -534,6 +509,7 @@ async function onBootstrapDefault(value: 'off' | 'normal' | 'strict'): Promise<v
   try {
     const r = await updateBootstrapDefault(value)
     bootstrapDefault.value = r.default
+    if (hasDeploymentStatus()) await refresh()
   } catch (e) {
     bootstrapError.value = describeError(e, '设置引导档位失败')
   } finally {
@@ -718,6 +694,7 @@ async function onDeploy(): Promise<void> {
       : deploySelection.value.length > 0
         ? await deploySkills(targets, [...deploySelection.value])
         : await deploySkills(targets)
+    if (hasDeploymentStatus()) await refresh()
   } catch (e) {
     deployError.value = describeError(e, '部署失败')
   } finally {
@@ -829,19 +806,6 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
           :class="{ 'is-on': filterStatus === opt.value }"
           :data-value="opt.value"
           @click="filterStatus = opt.value"
-        >{{ opt.label }}</button>
-      </div>
-      <div class="filter-group" role="group" aria-label="按引导强度筛选">
-        <span class="filter-label">强度</span>
-        <button
-          v-for="opt in INTENSITY_OPTIONS"
-          :key="opt.value"
-          data-testid="skill-filter-intensity"
-          type="button"
-          class="chip"
-          :class="{ 'is-on': filterIntensity === opt.value }"
-          :data-value="opt.value"
-          @click="filterIntensity = opt.value"
         >{{ opt.label }}</button>
       </div>
     </div>
@@ -1071,7 +1035,6 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
           <th class="origin-col">来源</th>
           <th class="repo-col">仓库</th>
           <th class="imported-col">已导入</th>
-          <th class="intensity-col">强度</th>
           <th class="desc-col">描述</th>
           <th class="preview-col">内容</th>
           <th class="actions-col">操作</th>
@@ -1108,21 +1071,12 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
               <span v-if="s.origin !== undefined" data-testid="skill-imported-flag" class="source-badge imported-flag">已导入</span>
               <span v-else class="hint">—</span>
             </td>
-            <!-- 强度列：chip 点击切换（温和↔严格）；内置不部署、强度无意义故显示 — -->
-            <td class="intensity-cell">
-              <button
-                v-if="s.source === 'local'"
-                data-testid="skill-intensity"
-                type="button"
-                class="intensity-chip"
-                :class="{ 'is-strict': (s.intensity ?? 'normal') === 'strict' }"
-                   :disabled="toggling !== null"
-                 :title="`引导强度 ${s.intensity ?? 'normal'}（点击切换 温和/严格）`"
-                @click="onToggleIntensity(s)"
-              >{{ (s.intensity ?? 'normal') === 'strict' ? '严格' : '温和' }}</button>
-              <span v-else class="hint">—</span>
+            <td class="desc-cell" :title="s.description">
+              {{ s.description }}
+              <small v-for="status in s.deployment" :key="status.target" class="hint" style="display: block">
+                {{ status.target }} · {{ status.artifact }} · {{ status.injection }}
+              </small>
             </td>
-            <td class="desc-cell" :title="s.description">{{ s.description }}</td>
             <td class="preview-cell" :title="s.preview">{{ s.preview || '—' }}</td>
             <td class="actions-cell">
               <template v-if="s.source === 'local'">

@@ -20,6 +20,7 @@ export type RuntimeInfo = {
   port: number
   version: string
   startedAt: string
+  gracefulStop?: true
 }
 
 export type ServerLock = {
@@ -74,6 +75,10 @@ function validIdentity(value: unknown): value is Identity {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Partial<Identity>
   return Number.isInteger(candidate.pid) && (candidate.pid ?? 0) > 0 && typeof candidate.startedAt === 'string'
+}
+
+function stopRequest(paths: ReturnType<typeof globalServicePaths>): string {
+  return join(paths.dataRoot, 'server.stop.json')
 }
 
 function readRuntime(file: string): RuntimeInfo | undefined {
@@ -215,6 +220,7 @@ export async function startGlobalService(options: GlobalServiceOptions = {}): Pr
       port,
       version: SERVER_VERSION,
       startedAt: ownedLock.startedAt,
+      ...(process.env.CAESARFLOW_GLOBAL_SERVICE === '1' ? { gracefulStop: true as const } : {}),
     }
     writeJsonAtomic(paths.runtime, runtime)
     const runningServer = server
@@ -223,6 +229,7 @@ export async function startGlobalService(options: GlobalServiceOptions = {}): Pr
     const cleanup = (): void => {
       removeIfIdentity(paths.runtime, identity)
       removeIfIdentity(paths.lock, identity)
+      removeIfIdentity(stopRequest(paths), identity)
     }
     const handle: GlobalService = {
       server,
@@ -280,10 +287,14 @@ async function stopOwnedRuntime(paths: ReturnType<typeof globalServicePaths>, ru
   if (!validIdentity(lock) || lock.pid !== runtime.pid || lock.startedAt !== runtime.startedAt || runtime.pid === process.pid) {
     throw new Error('Cannot verify ownership of the global workbench. Stop the old RecastFlow service and run ui --global again.')
   }
-  try {
-    process.kill(runtime.pid, 'SIGTERM')
-  } catch (error: unknown) {
-    if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ESRCH') throw error
+  if (runtime.gracefulStop === true) {
+    writeJsonAtomic(stopRequest(paths), { pid: runtime.pid, startedAt: runtime.startedAt })
+  } else {
+    try {
+      process.kill(runtime.pid, 'SIGTERM')
+    } catch (error: unknown) {
+      if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ESRCH') throw error
+    }
   }
   const deadline = Date.now() + timeoutMs
   while (processAlive(runtime.pid)) {
@@ -292,6 +303,7 @@ async function stopOwnedRuntime(paths: ReturnType<typeof globalServicePaths>, ru
   }
   removeIfIdentity(paths.runtime, runtime)
   removeIfIdentity(paths.lock, runtime)
+  removeIfIdentity(stopRequest(paths), runtime)
 }
 
 /** detached 懒启动：已有健康实例直接复用，否则让子进程自管锁与端口回退。 */
@@ -360,6 +372,14 @@ async function runFromEnvironment(): Promise<void> {
   }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
+  const paths = globalServicePaths()
+  const checkStopRequest = () => {
+    const request = readJson(stopRequest(paths))
+    if (validIdentity(request) && request.pid === handle.runtime.pid && request.startedAt === handle.runtime.startedAt) shutdown()
+  }
+  const pollStopRequest = setInterval(checkStopRequest, 250)
+  pollStopRequest.unref()
+  checkStopRequest()
   // 由 recorder 的 runtime/service.mjs 唤起的服务，在启动器被删除（unbind，或包
   // 卸载后 recorder 的自解绑）时随之退出，不留残留的后台进程。`ui --global`
   // 直接拉起的服务没有这个启动器，不受影响。目录监听保证及时退出，慢轮询兜底。

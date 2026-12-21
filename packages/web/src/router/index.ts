@@ -20,12 +20,12 @@ export const router = createRouter({
     {
       path: '/pipelines',
       name: 'pipeline-list',
-      component: () => import('../views/PipelineList.vue'),
+      component: () => import('../views/PipelineCatalog.vue'),
     },
     {
       path: '/pipelines/:name',
       name: 'canvas',
-      component: () => import('../views/Canvas.vue'),
+      component: () => import('../views/PipelineCatalog.vue'),
     },
     {
       path: '/sessions',
@@ -36,6 +36,11 @@ export const router = createRouter({
       path: '/sessions/:id',
       name: 'session-detail',
       component: () => import('../views/Sessions.vue'),
+    },
+    {
+      path: '/runs/:id?',
+      name: 'managed-runs',
+      component: () => import('../views/ManagedRuns.vue'),
     },
     {
       path: '/skills',
