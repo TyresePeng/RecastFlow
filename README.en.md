@@ -1,8 +1,8 @@
 # RecastFlow
 
-**Turn a good AI coding session into a workflow you can run again.**
+**See what your coding agents did and run repeatable workflows from project code.**
 
-RecastFlow is a local workbench for **Claude Code** and **OpenCode**. See what your agent is doing, capture the steps worth keeping as an editable workflow, and deploy it back to the CLI you already use.
+RecastFlow is a local workbench for **Claude Code** and **OpenCode**. Follow observed activity, define repeatable workflows in your project, and deploy them to the CLI or run them with managed approvals.
 
 [中文](README.md) · [npm](https://www.npmjs.com/package/@recastflow/cli) · [Quick start](#try-it-in-two-minutes) · [Product tour](#product-tour) · [Documentation](docs/README.md)
 
@@ -11,7 +11,7 @@ RecastFlow is a local workbench for **Claude Code** and **OpenCode**. See what y
 ## Why RecastFlow?
 
 - **See where an agent got stuck.** Follow tool calls, command outcomes, and touched files without digging through a long chat.
-- **Reuse a process that worked.** Capture a draft, shape it on the canvas or in YAML, and preview the changes before deploying a native CLI command.
+- **Reuse a process that worked.** Author a pipeline in your project, compile it to a manifest, and preview CLI changes or start a managed run.
 - **Keep tabs on multiple projects.** Use the global workbench to follow sessions and compare recorded input, output, and cache usage across projects and models.
 
 The workbench runs locally and needs no cloud account. Session logs stay on your machine and may contain paths and command snippets. See [privacy details](docs/reference.md#隐私边界).
@@ -44,13 +44,13 @@ See what's running, blocked, or failed across projects. Click a status card to f
 
 Filter by pipeline, CLI, status, time, or keyword. Expand recognized OpenCode child sessions under their main session when you want to see what a background agent did.
 
-![Session list showing project and CLI filters, status badges, and an expanded child session](docs/images/session-list.png)
+![Session list across projects with CLI and status filters and an expanded OpenCode child session](docs/images/session-list.png)
 
 ### 3. Session detail — understand what happened
 
-Check command results, durations, exit codes, and touched files. Open the run graph to inspect the observed steps; drag cards or use automatic layout to make room. Use **固化为流程** (capture as a workflow) to start a draft from a run worth repeating.
+Check command results, durations, exit codes, and touched files. Filter by recorded agent labels or follow explicit parent and child session links. A historical pipeline label is displayed as a claim from the log.
 
-![Session detail with a tool timeline, run graph, Token summary, and capture entry point](docs/images/session-workbench.png)
+![Session detail with a failed command's exit code and duration, touched files, token usage, and a recorded child session link](docs/images/session-detail.png)
 
 ### 4. Token usage — investigate a spike
 
@@ -58,30 +58,30 @@ In global mode, filter by date, project, CLI, or model. Compare uncached input w
 
 ![Token dashboard with input and output trends, cache usage, daily detail, and session ranking](docs/images/token-dashboard.png)
 
-### 5. Pipeline library — start from a process that works
+### 5. Pipeline catalog — inspect a project workflow
 
-Choose a built-in template, import a YAML file, or copy an existing workflow for a new project. Filter by target CLI and validation status to find the right starting point.
+Put definitions in `pipelines/*.pipeline.ts` or scaffold a built-in YAML template with `recastflow init`. Run `recastflow compile` and commit the generated manifests. The Web catalog shows each project's validated topology, target CLIs, and declared inputs. Use `recastflow compile --check` in CI to catch stale output.
 
-![Pipeline library with checkout review, inventory checks, and release notes workflows](docs/images/pipeline-library.png)
+![Project pipeline detail with the manifest version, read-only graph, target CLI, and an input for this run](docs/images/pipeline-catalog-detail.png)
 
-### 6. Workflow Studio — turn a good run into a repeatable process
+### 6. Managed runs — execute and approve
 
-Edit in Steps, Canvas, YAML, or Split view. This example inspects a checkout change, adds a regression test, verifies it, and asks for human review on success. Pipelines can also use `foreach` and `loop` control nodes that reference a one-level group. The canvas can edit existing top-level controls loaded from YAML; creating controls and creating or editing group bodies still requires YAML. Inputs and ordinary-node verification, retry, timeout, and related settings are editable in the inspector, while environment declarations, pipeline-level verification, and top-level concurrency remain YAML-only. Human review gates instruct the host CLI to ask for confirmation. See the [pipeline DSL reference](docs/reference.md#pipeline-dslcaesarflowv1).
+Start a run with declared inputs from the catalog, or run `recastflow run pipelines/generated/my-flow.manifest.json`. The initial runtime supports linear Agent, Command, and human Approval chains. Run history retains the manifest used at start, and a pending approval survives restart. See the [managed run reference](docs/reference.md#托管运行).
 
-![Workflow Studio with an editable graph, a human review step, and the workflow YAML](docs/images/workflow-studio.png)
+![Managed run snapshot showing verification complete, review awaiting approval, and the next task still pending](docs/images/managed-run-detail.png)
 
 ### 7. Deployment preview — see what the CLI will get
 
 Choose the target CLI and inspect the file diff before confirming the write. Restart that CLI and use the generated `/pipeline-…` command to run the workflow.
 
-Before deploying, inspect the normalized execution plan with `recastflow run pipelines/example.cf.yaml --plan`; add `--json` for machine-readable output. The `run` command is plan-only in this release and does not execute tasks. See the [run-plan reference](docs/reference.md#查看运行计划).
+Inspect a legacy YAML plan with `recastflow run pipelines/example.cf.yaml --plan`; add `--json` for machine-readable output. See the [run-plan reference](docs/reference.md#查看运行计划).
 
-![Deployment preview showing the OpenCode target and the native files that would be created](docs/images/deploy-preview.png)
+![Deployment preview from the selected project's pipeline detail, showing the OpenCode command file diff](docs/images/deploy-preview.png)
 
 ### 8. Skill library — reuse checklists across projects
 
-Write a `SKILL.md` or import a skill from GitHub, organize the library by purpose, and deploy selected skills to Claude Code or OpenCode. Keep review, testing, and release instructions in one place.
+Write a `SKILL.md` or import a skill from GitHub, organize the library by purpose, and deploy selected skills to Claude Code or OpenCode. The library shows deployment and injection status for each CLI; set the global automatic guidance level in the deployment panel.
 
-![Skill library with custom checklists, categories, and deployment controls](docs/images/skill-library.png)
+![Skill library with custom checklists, categories, and deployment and injection status per CLI](docs/images/skill-library.png)
 
 If RecastFlow makes your agents easier to follow or your workflows easier to repeat, consider [starring the project](https://github.com/TyresePeng/RecastFlow). · [Report an issue](https://github.com/TyresePeng/RecastFlow/issues) · [MIT](LICENSE)

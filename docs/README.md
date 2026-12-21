@@ -6,7 +6,7 @@
 |---|---|
 | 观察单个项目或配置全局观测 | [项目级观测](reference.md#安装即监控observe) · [全局绑定](reference.md#全局安装与自动监控一次安装) |
 | 看输入、输出和缓存用量 | [Token 消耗与 CLI 配置](reference.md#token-消耗) |
-| 从会话生成流程、部署和回滚 | [固化为流程](reference.md#固化为流程) · [部署](reference.md#deploy) |
+| 编译项目流程、执行和部署 | [编译 manifest](reference.md#编译流水线-manifest) · [托管运行](reference.md#托管运行) · [部署](reference.md#deploy) |
 | 查看流水线任务顺序和 IR 哈希 | [`run --plan`](reference.md#查看运行计划) |
 | 管理和部署技能 | [技能库](reference.md#技能库) |
 | 了解日志内容和保存位置 | [隐私边界](reference.md#隐私边界) |
@@ -25,4 +25,4 @@ pnpm --filter @recastflow/web exec playwright install chromium
 node scripts/capture-readme.mjs
 ```
 
-脚本启动一个临时工作台，用演示项目拍摄 `docs/images/` 下的截图。它不读取已有会话，也不部署到真实 CLI 配置。
+脚本启动临时工作台，使用独立的项目 manifest、会话和 CLI 配置演示只读流水线、部署预览及等待人工审批的托管运行。所有画面拍摄成功后才更新 `docs/images/`；托管演示仅执行本地命令，无需安装或登录 Claude Code / OpenCode。

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildServer } from '../packages/server/dist/server.js'
-import { projectIdForRoot } from '../packages/core/dist/index.js'
+import { compilePipelineManifest, formatPipelineManifest, loadPipeline, projectIdForRoot } from '../packages/core/dist/index.js'
 
 const { chromium } = createRequire(new URL('../packages/web/package.json', import.meta.url))('@playwright/test')
 const shots = fileURLToPath(new URL('../docs/images/', import.meta.url))
@@ -26,7 +26,16 @@ function project(name, cli) {
   mkdirSync(root, { recursive: true })
   mkdirSync(join(directory, 'sessions'), { recursive: true })
   writeFileSync(join(directory, 'project.json'), JSON.stringify({ id, name, root, cli, createdAt: timestamp, updatedAt: timestamp }))
-  return { id, directory, cli }
+  return { id, root, directory, cli }
+}
+
+function saveManifest(owner, source) {
+  const loaded = loadPipeline(source)
+  if (!loaded.ok) throw new Error(loaded.error)
+  const manifest = compilePipelineManifest(loaded.pipeline)
+  const generated = join(owner.root, 'pipelines', 'generated')
+  mkdirSync(generated, { recursive: true })
+  writeFileSync(join(generated, `${manifest.pipeline.name}.manifest.json`), formatPipelineManifest(manifest))
 }
 
 function saveSession(owner, id, ts, events, pipeline = '') {
@@ -34,10 +43,10 @@ function saveSession(owner, id, ts, events, pipeline = '') {
   writeFileSync(join(owner.directory, 'sessions', `${id}.jsonl`), `${rows.map(row => JSON.stringify(row)).join('\n')}\n`)
 }
 
-function tool(offset, name, description, metadata = {}, duration = 700) {
+function tool(offset, name, description, metadata = {}, duration = 700, exitCode = 0) {
   return [
     [offset, { event: 'tool_start', tool: name, description, callId: `call-${offset}`, ...metadata }],
-    [offset + duration, { event: 'tool_done', tool: name, callId: `call-${offset}`, status: 'completed', ...(name === 'bash' ? { exitCode: 0 } : {}) }],
+    [offset + duration, { event: 'tool_done', tool: name, callId: `call-${offset}`, status: exitCode === 0 ? 'completed' : 'failed', ...(name === 'bash' ? { exitCode } : {}) }],
   ]
 }
 
@@ -45,52 +54,62 @@ function usage(offset, id, input, output, cacheRead) {
   return [offset, { event: 'token_usage', usageId: id, model: id.startsWith('api') ? 'anthropic/claude-sonnet' : 'openai/gpt-5', tokens: { input, output, cacheRead, cacheWrite: 0 } }]
 }
 
-const workflow = `apiVersion: caesarflow/v1
+// Use only portable commands in the managed demo, so no CLI host or login is needed.
+const checkoutWorkflow = `apiVersion: caesarflow/v1
 name: checkout-review
-description: 检查结账逻辑、补回归测试，验证通过后人工评审。
+description: 检查结账回归案例，在记录结果前等待人工评审。
 targets: [opencode]
+inputs:
+  - name: scenario
+    type: string
+    required: true
+    description: 本次评审的结账场景
 nodes:
-  - id: inspect
-    type: agent
-    template: spec-writer
-  - id: implement
-    type: agent
-    template: implementer
   - id: verify
     type: command
-    command: pnpm test -- checkout
+    command: echo Checkout regression checked
+  - id: review
+    type: gate
+    mode: human
+  - id: record
+    type: command
+    command: echo Review recorded
+edges:
+  - [verify, review]
+  - [review, record]
+`
+
+const inventoryWorkflow = `apiVersion: caesarflow/v1
+name: inventory-checks
+description: 检查库存 API 的契约和回归。
+targets: [claude-code]
+nodes:
+  - id: verify
+    type: command
+    command: echo Inventory contract checked
   - id: review
     type: gate
     mode: human
 edges:
-  - [inspect, implement]
-  - [implement, verify]
-  - from: verify
-    to: review
-    when: on-success
-    label: 测试通过后人工评审
+  - [verify, review]
 `
 
+const captures = new Map()
 let app
 let browser
 try {
-  mkdirSync(shots, { recursive: true })
   mkdirSync(deployRoot, { recursive: true })
   const store = project('Storefront', 'opencode')
   const api = project('Inventory API', 'claude-code')
+  saveManifest(store, checkoutWorkflow)
+  saveManifest(api, inventoryWorkflow)
   saveSession(store, 'checkout-demo', recent, [
-    [1000, { event: 'node_start', node: 'inspect' }],
     ...tool(1500, 'skill', '加载结账评审清单', { skill: 'checkout-checklist' }),
     ...tool(2500, 'read', '读取结账逻辑', { path: 'src/checkout.ts' }),
-    [5000, { event: 'node_done', node: 'inspect' }],
-    [6000, { event: 'node_start', node: 'implement' }],
     ...tool(6500, 'apply_patch', '补充结账回归测试', { path: 'src/checkout.test.ts' }),
-    [9500, { event: 'node_done', node: 'implement' }],
-    [11000, { event: 'node_start', node: 'verify' }],
-    ...tool(11500, 'bash', '运行结账回归测试', { command: 'pnpm test -- checkout' }, 3100),
-    [15100, { event: 'node_done', node: 'verify' }],
+    ...tool(11500, 'bash', '运行结账回归测试', { command: 'pnpm test -- checkout' }, 3100, 1),
     usage(16000, 'web-checkout', 96300, 4250, 154200),
-    [18000, { event: 'session_end', status: 'done' }],
+    [18000, { event: 'session_end', status: 'failed' }],
   ])
   saveSession(store, 'checkout-test-agent', recent + 6000, [
     [1, { event: 'session_parent', parentId: 'checkout-demo' }],
@@ -100,7 +119,7 @@ try {
     [1000, { event: 'gate_wait', node: 'review' }], usage(1400, 'api-review', 65500, 3900, 73000),
   ], 'inventory-checks')
   saveSession(store, 'checkout-follow-up', recent + 45000, [
-    [1000, { event: 'node_start', node: 'verify' }], usage(1400, 'web-follow-up', 79600, 2650, 111000),
+    [1000, { event: 'tool_start', tool: 'read', path: 'src/checkout.ts' }], usage(1400, 'web-follow-up', 79600, 2650, 111000),
   ])
   const volume = [74000, 199000, 126000, 290000, 161000, 322000]
   for (const [i, input] of volume.entries()) {
@@ -116,14 +135,6 @@ try {
     ])
   }
 
-  const pipelines = join(dataRoot, 'pipelines')
-  mkdirSync(pipelines, { recursive: true })
-  for (const [name, title, target, command] of [
-    ['inventory-checks', '检查库存 API 的契约和回归', 'claude-code', 'pnpm test -- inventory'],
-    ['release-notes', '核对变更并生成发布说明', 'opencode', 'pnpm test'],
-  ]) {
-    writeFileSync(join(pipelines, `${name}.cf.yaml`), `apiVersion: caesarflow/v1\nname: ${name}\ndescription: ${title}\ntargets: [${target}]\nnodes:\n  - id: verify\n    type: command\n    command: ${command}\n`)
-  }
   app = buildServer({ dataRoot, deployRoot, webDist })
   const base = await app.listen({ host: '127.0.0.1', port: 0 })
   for (const [name, description, category, body] of [
@@ -136,13 +147,15 @@ try {
     const categorized = await app.inject({ method: 'PATCH', url: `/api/skills/${name}`, payload: { category } })
     if (categorized.statusCode !== 200) throw new Error(categorized.body)
   }
+  const deployed = await app.inject({ method: 'POST', url: '/api/skills/deploy', payload: { targets: ['opencode'], skills: ['checkout-checklist'] } })
+  if (deployed.statusCode !== 200) throw new Error(deployed.body)
 
   browser = await chromium.launch()
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'zh-CN', colorScheme: 'light', timezoneId: 'Asia/Shanghai' })
-  async function shot(name) {
+  page.setDefaultTimeout(10_000)
+  async function shot(name, subject = page) {
     await page.evaluate(() => document.fonts.ready)
-    await page.screenshot({ path: join(shots, `${name}.png`), animations: 'disabled' })
-    console.log(`Captured ${name}.png`)
+    captures.set(name, await subject.screenshot({ animations: 'disabled' }))
   }
 
   await page.goto(`${base}/sessions`)
@@ -150,46 +163,37 @@ try {
   await page.getByText('checkout-test-agent', { exact: true }).waitFor()
   await shot('session-list')
 
-  await page.goto(`${base}/sessions/checkout-demo?projectId=${store.id}`)
-  await page.getByTestId('capture-button').waitFor()
-  await page.getByText('查看流程图', { exact: true }).click()
-  await page.getByTestId('observe-canvas').getByTestId('cf-node').nth(3).waitFor()
+  await page.setViewportSize({ width: 1440, height: 1100 })
+  await page.goto(`${base}/sessions/checkout-demo?projectId=${encodeURIComponent(store.id)}`)
+  await page.getByTestId('session-relationships').getByRole('link', { name: 'checkout-test-agent' }).waitFor()
   await page.getByTestId('auto-follow').click()
-  await page.getByTestId('observe-canvas').getByRole('button', { name: '适应画布' }).click()
-  await page.getByTestId('capture-button').evaluate(button => button.closest('.detail').scrollIntoView({ block: 'start' }))
-  await shot('session-workbench')
+  await page.getByTestId('files-panel').locator('summary').click()
+  await page.getByTestId('timeline-row').filter({ hasText: '运行结账回归测试' }).click()
+  await page.getByText('pnpm test -- checkout', { exact: true }).waitFor()
+  await shot('session-detail', page.locator('section.detail').filter({ has: page.getByTestId('session-relationships') }))
 
-  await page.getByTestId('capture-button').click()
-  await page.getByTestId('capture-name').fill('checkout-review')
-  await page.getByTestId('capture-confirm').click()
-  await page.waitForURL('**/pipelines/checkout-review')
-  await page.getByTestId('mode-yaml').click()
-  await page.locator('[data-testid="codemirror"] .cm-content').click()
-  await page.keyboard.press('ControlOrMeta+a')
-  await page.keyboard.insertText(workflow)
-  await page.getByTestId('save').click()
-  await page.getByTestId('save-message').waitFor()
-  await page.getByTestId('mode-split').click()
-  const graph = page.getByTestId('graph-editor')
-  await graph.getByTestId('cf-node').nth(3).waitFor()
-  await page.getByRole('button', { name: '收起节点库', exact: true }).click()
-  await page.getByTestId('auto-layout').click()
-  await page.getByTestId('fit-view').click()
-  await page.waitForTimeout(250)
-  await shot('workflow-studio')
+  await page.setViewportSize({ width: 1600, height: 960 })
+  await page.goto(`${base}/pipelines?projectId=${encodeURIComponent(store.id)}`)
+  await page.getByRole('link', { name: 'checkout-review', exact: true }).click()
+  await page.getByTestId('cf-node').nth(2).waitFor()
+  await page.getByRole('textbox', { name: /scenario/ }).fill('折扣与库存校验')
+  await shot('pipeline-catalog-detail')
 
-  await page.getByTestId('deploy-open').click()
+  await page.getByRole('button', { name: '预览部署', exact: true }).click()
   await page.getByTestId('deploy-diff').click()
   await page.getByTestId('deploy-plan').waitFor()
   await shot('deploy-preview')
+  await page.getByTestId('deploy-close').click()
 
-  await page.goto(`${base}/pipelines`)
-  await page.getByText('checkout-review', { exact: true }).waitFor()
-  await shot('pipeline-library')
+  await page.getByRole('button', { name: '开始托管运行', exact: true }).click()
+  await page.getByRole('button', { name: '批准', exact: true }).waitFor()
+  await page.getByTestId('managed-run-graph').getByTestId('cf-node').nth(2).waitFor()
+  await shot('managed-run-detail')
 
   await page.setViewportSize({ width: 1600, height: 780 })
   await page.goto(`${base}/skills`)
   await page.getByRole('button', { name: 'checkout-checklist', exact: true }).waitFor()
+  await page.getByRole('row').filter({ hasText: 'checkout-checklist' }).getByText('opencode · current · configured', { exact: true }).waitFor()
   await shot('skill-library')
 
   await page.setViewportSize({ width: 1440, height: 1060 })
@@ -208,4 +212,11 @@ try {
   await browser?.close()
   await app?.close()
   rmSync(sandbox, { recursive: true, force: true })
+}
+
+// Publish only after every browser step succeeds, leaving existing images intact on capture failures.
+mkdirSync(shots, { recursive: true })
+for (const [name, image] of captures) {
+  writeFileSync(join(shots, `${name}.png`), image)
+  console.log(`Captured ${name}.png`)
 }
