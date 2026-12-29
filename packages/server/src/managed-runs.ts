@@ -1,5 +1,5 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { join } from 'node:path'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { openRuntime, RuntimeError } from '@recastflow/runtime'
 import { CLI_IDS, type Target } from '@recastflow/core'
 import { requireProjectManifest } from './manifest-catalog.js'
@@ -18,7 +18,6 @@ export function registerManagedRuns(app: FastifyInstance, resolveProject: (req: 
     }
     return runtime
   }
-  const runtimeFor = (req: FastifyRequest) => getRuntime(resolveProject(req))
   app.addHook('preClose', async () => { for (const stream of streams) stream.end() })
   app.addHook('onClose', async () => { await Promise.all([...runtimes.values()].map(runtime => runtime.close())) })
 
@@ -32,25 +31,30 @@ export function registerManagedRuns(app: FastifyInstance, resolveProject: (req: 
       return reply.code(201).send(getRuntime(project).start(manifest, target, req.body?.inputs ?? {}))
     },
   )
-  app.get('/api/runs', async req => runtimeFor(req).list().map(({ id, createdAt, target, status, manifest }) => ({
+  app.get('/api/runs', async req => getRuntime(resolveProject(req)).list().map(({ id, createdAt, target, status, manifest }) => ({
     id, createdAt, target, status, pipeline: manifest.pipeline.name, manifestHash: manifest.manifestHash,
   })))
-  app.get<{ Params: { id: string } }>('/api/runs/:id', async req => {
+  registerRunRoutes(app, '/api/runs', req => getRuntime(resolveProject(req)), streams)
+}
+
+function registerRunRoutes(app: FastifyInstance, prefix: string, runtimeFor: (req: FastifyRequest) => ReturnType<typeof openRuntime>,
+  streams: Set<import('node:http').ServerResponse>) {
+  app.get<{ Params: { id: string } }>(`${prefix}/:id`, async req => {
     const run = runtimeFor(req).get(req.params.id)
     if (!run) throw new RuntimeError(404, 'run not found')
     return run
   })
-  app.post<{ Params: { id: string } }>('/api/runs/:id/cancel', async req => runtimeFor(req).cancel(req.params.id))
-  app.post<{ Params: { id: string }; Body: { approved?: unknown; taskId?: unknown } }>('/api/runs/:id/approval', async req => {
+  app.post<{ Params: { id: string } }>(`${prefix}/:id/cancel`, async req => runtimeFor(req).cancel(req.params.id))
+  app.post<{ Params: { id: string }; Body: { approved?: unknown; taskId?: unknown } }>(`${prefix}/:id/approval`, async req => {
     if (typeof req.body?.approved !== 'boolean') throw new RuntimeError(400, 'approved must be a boolean')
     if (typeof req.body?.taskId !== 'string') throw new RuntimeError(400, 'taskId is required')
     return runtimeFor(req).decide(req.params.id, req.body.approved, req.body.taskId)
   })
-  app.post<{ Params: { id: string }; Body: { confirm?: unknown } }>('/api/runs/:id/retry', async req =>
+  app.post<{ Params: { id: string }; Body: { confirm?: unknown } }>(`${prefix}/:id/retry`, async req =>
     runtimeFor(req).retry(req.params.id, req.body?.confirm === true))
-  app.get<{ Params: { id: string }; Querystring: { after?: string } }>('/api/runs/:id/events', async req =>
+  app.get<{ Params: { id: string }; Querystring: { after?: string } }>(`${prefix}/:id/events`, async req =>
     runtimeFor(req).events(req.params.id, Math.max(0, Number(req.query.after) || 0)))
-  app.get<{ Params: { id: string } }>('/api/runs/:id/stream', async (req, reply) => {
+  app.get<{ Params: { id: string } }>(`${prefix}/:id/stream`, async (req, reply) => {
     const runtime = runtimeFor(req)
     const { id } = req.params
     if (!runtime.get(id)) throw new RuntimeError(404, 'run not found')

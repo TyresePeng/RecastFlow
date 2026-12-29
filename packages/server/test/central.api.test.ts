@@ -129,18 +129,19 @@ describe('central multi-project aggregation', () => {
   })
 
   it('counts post-activation usage in old sessions, deduplicating per project and replaying from disk', async () => {
-    const usage = (date: string, id: string, input: number, total?: number) => event({ ts: Date.parse(date), event: 'token_usage', usageId: id,
-      model: 'provider/model', tokens: { input, output: 5, cacheRead: 3, cacheWrite: 2, reasoning: 1, total } })
+    const usage = (date: string, id: string, input: number, total?: number, model: string | null = 'provider/model') => event({ ts: Date.parse(date), event: 'token_usage', usageId: id,
+      model, tokens: { input, output: 5, cacheRead: 3, cacheWrite: 2, reasoning: 1, total } })
     const a = seedProject('Alpha', 'alpha', 'shared', [start(1, ''),
       usage('2025-04-01T23:59:59Z', 'outside', 100), usage('2025-04-02T00:00:00Z', 'step-1', 10),
       usage('2025-04-02T00:00:01Z', 'step-1', 10), usage('2025-04-03T23:59:59Z', 'step-2', 20, 30)])
-    const b = seedProject('Beta', 'beta', 'shared', [start(1, ''), usage('2025-04-02T01:00:00Z', 'step-1', 30)])
+    const b = seedProject('Beta', 'beta', 'shared', [start(1, ''), usage('2025-04-02T01:00:00Z', 'step-1', 30, undefined, null), usage('2025-04-02T01:00:01Z', 'step-1', 30)])
     const url = '/api/token-usage?from=2025-04-02&to=2025-04-04'
     app = buildServer({ dataRoot })
     const response = await app.inject(url)
     expect(response.statusCode).toBe(200)
     expect(response.json()).toMatchObject({
       totals: { input: 60, output: 15, cacheRead: 9, cacheWrite: 6, reasoning: 3, total: 92, requests: 3 },
+      modelTotals: [{ model: 'provider/model', total: 92, requests: 3 }],
       daily: [
         { date: '2025-04-02', input: 40, output: 10, cacheRead: 6, cacheWrite: 4, reasoning: 2, total: 62, requests: 2 },
         { date: '2025-04-03', input: 20, output: 5, total: 30, requests: 1 },

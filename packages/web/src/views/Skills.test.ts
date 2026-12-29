@@ -15,7 +15,7 @@
  */
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, createSkill, deleteSkill, deployOneSkill, deploySkills, discoverGitHubSkills, getBootstrapSettings, getSkill, importGitHubSkills, listSkills, updateBootstrapDefault, updateSkill, updateSkillCategory, updateSkillEnabled, type SkillDetail, type SkillSummary } from '../lib/api'
+import { ApiError, createSkill, deleteSkill, deployOneSkill, deploySkills, discoverGitHubSkills, getBootstrapSettings, getSkill, importGitHubSkills, listInstalledSkills, listSkills, updateBootstrapDefault, updateSkill, updateSkillCategory, updateSkillEnabled, type SkillDetail, type SkillSummary } from '../lib/api'
 import Skills from './Skills.vue'
 
 enableAutoUnmount(afterEach)
@@ -23,6 +23,7 @@ enableAutoUnmount(afterEach)
 vi.mock('../lib/api', async importOriginal => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   listSkills: vi.fn(),
+  listInstalledSkills: vi.fn(),
   getSkill: vi.fn(),
   createSkill: vi.fn(),
   updateSkill: vi.fn(),
@@ -101,6 +102,7 @@ beforeEach(() => {
   // 深拷贝：开关测试会就地改写卡片对象的 enabled（服务端回执驱动），共享
   // 的 SKILLS 常量不得被跨用例污染
   vi.mocked(listSkills).mockReset().mockResolvedValue(SKILLS.map(s => ({ ...s })))
+  vi.mocked(listInstalledSkills).mockReset().mockResolvedValue([])
   vi.mocked(getSkill).mockReset().mockResolvedValue({ name: 'alpha', source: 'local', body: '# Alpha\n\nalpha body' })
   vi.mocked(createSkill).mockReset().mockResolvedValue({ file: 'skills/alpha/SKILL.md', name: 'alpha' })
   vi.mocked(updateSkill).mockReset().mockResolvedValue({ ok: true })

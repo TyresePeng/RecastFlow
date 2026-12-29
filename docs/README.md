@@ -9,6 +9,7 @@
 | 编译项目流程、执行和部署 | [编译 manifest](reference.md#编译流水线-manifest) · [托管运行](reference.md#托管运行) · [部署](reference.md#deploy) |
 | 查看流水线任务顺序和 IR 哈希 | [`run --plan`](reference.md#查看运行计划) |
 | 管理和部署技能 | [技能库](reference.md#技能库) |
+| 把一段对话里验证有效的做法保存成技能 | [从会话生成 Skill](reference.md#从会话生成-skill) |
 | 了解日志内容和保存位置 | [隐私边界](reference.md#隐私边界) |
 | 编写 YAML 或接入本地 API | [流水线 DSL](reference.md#pipeline-dslcaesarflowv1) · [REST / SSE](reference.md#rest--sse-一览) |
 | 开发、运行测试或发 npm 包 | [开发](reference.md#开发) · [打包与发布](reference.md#npm-打包与发布) |
@@ -25,4 +26,4 @@ pnpm --filter @recastflow/web exec playwright install chromium
 node scripts/capture-readme.mjs
 ```
 
-脚本启动临时工作台，使用独立的项目 manifest、会话和 CLI 配置演示只读流水线、部署预览及等待人工审批的托管运行。所有画面拍摄成功后才更新 `docs/images/`；托管演示仅执行本地命令，无需安装或登录 Claude Code / OpenCode。
+脚本启动临时工作台，使用独立的项目 manifest、会话和 CLI 配置演示会话、技能、用量、流水线和部署预览。所有画面拍摄成功后才更新 `docs/images/`，无需安装或登录 Claude Code / OpenCode。

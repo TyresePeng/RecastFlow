@@ -62,6 +62,15 @@ test('project switcher swaps the pipeline list between registered roots', async 
     await expect(demo).toHaveCount(0)
     await expect(switcher).toBeFocused()
 
+    const workflowProject = page.getByRole('main').getByRole('combobox', { name: '项目', exact: true })
+    await workflowProject.click()
+    await page.getByRole('option', { name: mainId, exact: true }).click()
+    await expect(demo).toBeVisible()
+    await workflowProject.click()
+    await page.getByRole('option', { name: /^当前项目/ }).click()
+    await expect(page).toHaveURL(`${base}/pipelines`)
+    await expect(beta).toBeVisible()
+
     await switcher.click()
     await page.getByRole('listbox').getByRole('option', { name: mainId, exact: true }).click()
     await expect(demo).toBeVisible()
@@ -70,5 +79,18 @@ test('project switcher swaps the pipeline list between registered roots', async 
   } finally {
     const rootId = basename(env('CAESARFLOW_E2E_PROJECT'))
     await page.request.post(`${base}/api/projects/${encodeURIComponent(rootId)}/activate`)
+  }
+})
+
+test('switching projects leaves the previous session detail and its filters', async ({ page }) => {
+  const base = env('CAESARFLOW_E2E_BASE')
+  const mainId = basename(env('CAESARFLOW_E2E_PROJECT'))
+  await page.goto(`${base}/sessions/old-session?project=${encodeURIComponent(mainId)}&projectId=${encodeURIComponent(mainId)}`)
+  try {
+    await page.getByTestId('project-switcher').click()
+    await page.getByRole('option', { name: 'project-b', exact: true }).click()
+    await expect(page).toHaveURL(`${base}/sessions`)
+  } finally {
+    await page.request.post(`${base}/api/projects/${encodeURIComponent(mainId)}/activate`)
   }
 })

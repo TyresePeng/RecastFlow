@@ -18,18 +18,25 @@
  *   加载链自然全量重载。切换器自身在 router-view 之外，不随 epoch remount。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import ProjectSwitcher from './components/ProjectSwitcher.vue'
 import AppToast from './components/ui/AppToast.vue'
 import { getHealth, setPipelineProjectContext } from './lib/api'
 import { setTheme, themeChoice, type ThemeChoice } from './composables/useTheme'
 
 const route = useRoute()
+const router = useRouter()
 /** 项目切换次数：每次 activate 成功 +1，与 fullPath 一起拼进 router-view 的 key。 */
 const projectEpoch = ref(0)
 
-function onProjectSwitched(id: string): void {
+async function onProjectSwitched(id: string): Promise<void> {
   setPipelineProjectContext(id)
+  if (route.name === 'session-detail' || (route.name === 'sessions' && route.query.project)) {
+    const query = { ...route.query }
+    delete query.project
+    delete query.projectId
+    await router.replace({ name: 'sessions', query })
+  }
   projectEpoch.value++
 }
 
@@ -37,8 +44,15 @@ function onProjectSwitched(id: string): void {
 type HealthState = 'checking' | 'online' | 'offline'
 const health = ref<HealthState>('checking')
 const globalScope = ref(false)
-const viewKey = computed(() => `${route.path.startsWith('/sessions') ? `/sessions|${route.query.projectId ?? ''}` : route.path === '/pipelines' ? route.path : route.fullPath}|${projectEpoch.value}`)
+const viewKey = computed(() => `${route.path.startsWith('/sessions') ? '/sessions' : ['/pipelines', '/skills', '/usage'].includes(route.path) ? route.path : route.fullPath}|${projectEpoch.value}`)
 const activePage = computed(() => `/${route.path.split('/')[1] ?? ''}`)
+function navLocation(path: string) {
+  const id = activePage.value === '/sessions' ? route.query.project : route.query.projectId
+  if (typeof id !== 'string' || !id) return path
+  if (path === '/sessions') return { path, query: { project: id } }
+  if (path === '/usage' || path === '/pipelines') return { path, query: { projectId: id } }
+  return path
+}
 
 let healthTimer: ReturnType<typeof setInterval> | null = null
 
@@ -75,11 +89,11 @@ function cycleTheme(): void {
 }
 
 const NAV = [
-  { to: '/', label: '概览', icon: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
-  { to: '/pipelines', label: '流水线', icon: 'M5 6h5v5H5z M14 14h5v5h-5z M10 8.5h6.5V14 M7.5 11v5.5H14' },
-  { to: '/sessions', label: '运行会话', icon: 'M3 12h4l3-7 4 14 3-7h4' },
-  { to: '/runs', label: '托管运行', icon: 'M5 4l14 8-14 8z' },
-  { to: '/skills', label: '技能库', icon: 'M5 5h14v14H5z M9 5v14 M12 9h4 M12 13h4' },
+  { to: '/sessions', label: '会话', icon: 'M3 12h4l3-7 4 14 3-7h4' },
+  { to: '/skills', label: '技能', icon: 'M5 5h14v14H5z M9 5v14 M12 9h4 M12 13h4' },
+  { to: '/usage', label: '用量', icon: 'M4 19h16 M7 16v-5 M12 16V5 M17 16V8' },
+  { to: '/pipelines', label: '流水线', icon: 'M5 6h5v5H5z M14 14h5v5h-5z M10 8.5h6.5V14 M7.5 11v5.5H14', secondary: true },
+  { to: '/overview', label: '概览', icon: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z', secondary: true },
 ] as const
 </script>
 
@@ -95,9 +109,9 @@ const NAV = [
         <RouterLink
           v-for="item in NAV"
           :key="item.to"
-          :to="item.to"
+          :to="navLocation(item.to)"
           class="nav-item"
-          :class="{ 'is-active': activePage === item.to }"
+          :class="{ 'is-active': activePage === item.to, 'nav-secondary': 'secondary' in item }"
           :aria-current="activePage === item.to ? 'location' : undefined"
           :title="item.label"
           :aria-label="item.label"
@@ -110,7 +124,7 @@ const NAV = [
     </aside>
     <div class="workspace">
       <header class="workspace-bar">
-        <span class="workspace-label" :title="globalScope ? '按项目读取流水线，部署写入用户级 CLI 目录' : '使用当前激活的项目目录'">{{ globalScope ? '全局工作台 · 用户级部署' : '项目工作区' }}</span>
+        <span class="workspace-label">{{ globalScope ? '本地工作台' : '项目工作区' }}</span>
         <ProjectSwitcher v-if="!globalScope" @switched="onProjectSwitched" />
         <div class="workspace-spacer"></div>
         <button
@@ -191,6 +205,8 @@ const NAV = [
   background: var(--cf-surface);
   color: var(--cf-text);
 }
+.nav-secondary { color: var(--cf-text-tertiary); }
+.nav-secondary:not(.nav-secondary + .nav-secondary) { margin-top: var(--cf-space-3); }
 /* "/" 是一切路径的前缀：概览链接用 exact-active，其余链接 inclusive active
  * （/pipelines 与 /pipelines/:name 同亮，/sessions 同理覆盖深链） */
 .nav-item.is-active {

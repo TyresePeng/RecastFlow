@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { getHealth, getPipelineManifest, getTokenUsage, listPipelines, listProjects, listSessions, type PipelineSummary, type SessionSummary } from '../lib/api'
+import Usage from './Usage.vue'
 import type { SessionRun } from '@recastflow/core'
 import { useToast } from '../composables/useToast'
 import Sessions from './Sessions.vue'
@@ -171,6 +172,12 @@ const Blank = defineComponent({ render: () => h('div') })
 beforeEach(() => {
   MockEventSource.instances = []
   vi.stubGlobal('EventSource', MockEventSource)
+  // jsdom 不计算画布尺寸；实际测量与布局由 Playwright 覆盖。
+  vi.stubGlobal('ResizeObserver', class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  })
   vi.mocked(listSessions).mockReset().mockResolvedValue(SUMMARIES)
   vi.mocked(listPipelines).mockReset()
   vi.mocked(getPipelineManifest).mockReset()
@@ -186,7 +193,8 @@ async function mountSessions() {
 }
 
 /** 深链挂载：先 push 详情路由再挂载组件（模拟浏览器直达 /sessions/:id）。 */
-async function mountSessionsAt(path: string): Promise<VueWrapper> {
+async function mountSessionsAt(path: string, component = Sessions): Promise<VueWrapper> {
+  await import('../components/ObservedSessionGraph.vue')
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -194,10 +202,11 @@ async function mountSessionsAt(path: string): Promise<VueWrapper> {
       { path: '/pipelines/:name', component: Blank },
       { path: '/sessions', component: Sessions },
       { path: '/sessions/:id', component: Sessions },
+      { path: '/usage', component: Usage },
     ],
   })
   await router.push(path)
-  const wrapper = mount(Sessions, { global: { plugins: [router] } })
+  const wrapper = mount(component, { global: { plugins: [router] } })
   await flushPromises()
   return wrapper
 }
@@ -214,7 +223,7 @@ async function openSession(wrapper: Awaited<ReturnType<typeof mountSessions>>, i
 }
 
 describe('Sessions', () => {
-  it('opens the Token tab from the list and keeps project identity on ranked sessions', async () => {
+  it('shows observed model totals in Usage and keeps project identity on ranked sessions', async () => {
     vi.mocked(getHealth).mockResolvedValue({ ok: true, pid: 1, version: 'test', scope: 'global' })
     vi.mocked(listProjects).mockResolvedValue([{ id: 'main', path: '/main', name: 'Main', valid: true }])
     vi.mocked(getTokenUsage).mockResolvedValue({
@@ -223,20 +232,17 @@ describe('Sessions', () => {
         { date: '2026-11-12', input: 562324, output: 4133, cacheRead: 998750, cacheWrite: 0, reasoning: null, total: 1278400, requests: 1 },
         { date: '2026-11-13', input: 0, output: 800, cacheRead: 1200, cacheWrite: 0, reasoning: null, total: 2000, requests: 1 },
         { date: '2026-11-14', input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: null, total: 0, requests: 0 },
-      ], models: ['provider/model'],
+      ], models: ['provider/model'], modelTotals: [{ model: 'provider/model', total: 1280400, requests: 2 }],
       sessions: [
         { id: 'shared', projectId: 'main', projectName: 'Main', cli: 'opencode', input: 562324, output: 4133, total: 1278400, requests: 1 },
         { id: 'shared', projectId: 'beta', projectName: 'Beta', cli: 'claude-code', input: 0, output: 800, total: 2000, requests: 1 },
         ...Array.from({ length: 4 }, (_, index) => ({ id: `rank-${index + 3}`, projectId: 'main', projectName: 'Main', cli: 'opencode', input: 0, output: 800, total: 2000, requests: 1 })),
       ],
     })
-    const wrapper = await mountSessionsAt('/sessions?status=running')
+    const wrapper = await mountSessionsAt('/usage', Usage)
     try {
-      expect(wrapper.find('[data-testid="session-row"]').exists()).toBe(true)
-      expect(getTokenUsage).not.toHaveBeenCalled()
-      await wrapper.get('[data-testid="session-tab-tokens"]').trigger('click')
-      await flushPromises()
       const panel = wrapper.get('[aria-label="Token 消耗"]')
+      expect(panel.get('[aria-label="已使用模型"]').text()).toContain('provider/model')
       expect(wrapper.find('[data-testid="session-row"]').exists()).toBe(false)
       expect(panel.text()).toContain('1.3M')
       expect(panel.get('[title="1,280,400 Token"]').text()).toBe('1.3M')
@@ -280,10 +286,6 @@ describe('Sessions', () => {
       await chooseOption(panel.get('[aria-label="Token 统计模型"]'), 'provider/model')
       await chooseOption(panel.get('[aria-label="Token 统计项目"]'), 'Main')
       expect(vi.mocked(getTokenUsage).mock.lastCall?.[0]).toMatchObject({ from: '2026-11-12', to: '2026-11-12', model: 'provider/model', projectId: 'main' })
-      await wrapper.get('[data-testid="session-tab-list"]').trigger('click')
-      await flushPromises()
-      expect(wrapper.find('[aria-label="Token 消耗"]').exists()).toBe(false)
-      expect(wrapper.get('[data-testid="session-filter-status"]').text()).toBe('运行中')
     } finally { wrapper.unmount() }
   })
 
@@ -388,7 +390,7 @@ describe('Sessions', () => {
     expect(wrapper.findAll('[data-testid="session-row"]')).toHaveLength(2)
   })
 
-  it('labels historical attribution and shows the recorded agents without requesting a pipeline graph', async () => {
+  it('labels historical attribution and graphs only the recorded nodes without requesting a pipeline definition', async () => {
     const wrapper = await mountSessions()
     await openSession(wrapper, 'run-2', RUN2)
     expect(vi.mocked(getPipelineManifest)).not.toHaveBeenCalled()
@@ -396,8 +398,7 @@ describe('Sessions', () => {
     expect(MockEventSource.instances[1]?.url).toBe('/api/sessions/run-2/stream?delta=1') // [0] 是列表流
     const facts = wrapper.get('[data-testid="session-relationships"]')
     expect(facts.text()).toContain('历史记录声明的流水线：demo')
-    expect(facts.findAll('button').map(button => button.text())).toEqual(['a', 'b'])
-    expect(wrapper.find('[data-testid="cf-node"]').exists()).toBe(false)
+    expect(facts.findAll('.node-card').map(button => button.attributes('aria-label'))).toEqual(['主会话：查看全部事件', 'a', 'b'])
     const summary = wrapper.find('[data-testid="session-summary"]')
     expect(summary.text()).toContain('1 完成')
     expect(summary.text()).toContain('1 运行中')
@@ -421,7 +422,7 @@ describe('Sessions', () => {
     await openSession(wrapper, 'run-2', RUN2)
     const rows = wrapper.findAll('[data-testid="timeline-row"]')
     expect(rows).toHaveLength(4)
-    expect(rows[0]?.find('[data-testid="timeline-ts"]').text()).toMatch(/^\d{2}:\d{2}:\d{2}$/)
+    expect(rows[0]?.find('[data-testid="timeline-ts"]').text()).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
     expect(rows[0]?.text()).toContain('会话开始')
     expect(rows[1]?.find('[data-testid="timeline-node"]').text()).toBe('a')
     expect(rows[1]?.find('[data-testid="event-badge"]').text()).toBe('节点开始')
@@ -443,7 +444,7 @@ describe('Sessions', () => {
     expect(vi.mocked(getPipelineManifest)).not.toHaveBeenCalled()
     expect(vi.mocked(listPipelines)).not.toHaveBeenCalled()
     const facts = wrapper.get('[data-testid="session-relationships"]')
-    expect(facts.findAll('button').map(button => button.text())).toEqual(['implement'])
+    expect(facts.findAll('.node-card').map(button => button.attributes('aria-label'))).toEqual(['主会话：查看全部事件', 'implement'])
     expect(facts.text()).not.toContain('feature-dev')
     expect(wrapper.find('[data-testid="capture-button"]').exists()).toBe(false)
   })
@@ -453,9 +454,8 @@ describe('Sessions', () => {
     vi.mocked(listPipelines).mockResolvedValue([])
     const wrapper = await mountSessions()
     await openSession(wrapper, 'obs-1', OBSERVE_RUN)
-    const agents = wrapper.get('[data-testid="session-relationships"]').findAll('button')
-    expect(agents.map(agent => agent.text())).toEqual(['research', 'implement'])
-    await agents[0]!.trigger('click')
+    const graph = wrapper.get('[data-testid="session-observed-graph"]')
+    await graph.get('button[aria-label="research"]').trigger('click')
     const rows = wrapper.findAll('[data-testid="timeline-row"]')
     expect(rows).toHaveLength(1)
     expect(rows[0]?.text()).toContain('research')
@@ -475,7 +475,7 @@ describe('Sessions', () => {
     const notice = wrapper.find('[data-testid="timeline-truncated"]')
     expect(notice.text()).toContain('共 213 条事件')
     expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(200)
-    await wrapper.get('[data-testid="session-relationships"] button').trigger('click')
+    await wrapper.get('[data-testid="session-observed-graph"] button[aria-label="agent-a"]').trigger('click')
     expect(wrapper.find('[data-testid="timeline-truncated"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="timeline-row"]')).toHaveLength(2)
   })
@@ -491,7 +491,7 @@ describe('Sessions', () => {
     const rows = () => wrapper.findAll('[data-testid="timeline-row"]')
     await rows()[1]!.trigger('click')
     expect(rows()[1]!.find('[data-testid="event-json"]').text()).toContain('src/a.ts')
-    const research = wrapper.get('[data-testid="session-relationships"] button')
+    const research = wrapper.get('[data-testid="session-observed-graph"] button[aria-label="research"]')
     // 过滤到 research（绝对索引 4）→ Read 行被隐藏，research 行未展开
     await research.trigger('click')
     const filtered = rows()

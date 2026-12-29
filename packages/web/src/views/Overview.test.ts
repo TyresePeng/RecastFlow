@@ -110,7 +110,7 @@ describe('Overview', () => {
     vi.mocked(getHealth).mockResolvedValue({ ok: true, pid: 1, version: 'test', scope: 'global' })
     const wrapper = await mountOverview()
     try {
-      expect(wrapper.get('[data-testid="overview-token-link"]').attributes('href')).toBe('/sessions?tab=tokens')
+      expect(wrapper.get('[data-testid="overview-token-link"]').attributes('href')).toBe('/usage')
       expect(wrapper.find('[aria-label="Token 消耗"]').exists()).toBe(false)
       expect(getTokenUsage).not.toHaveBeenCalled()
     } finally { wrapper.unmount() }

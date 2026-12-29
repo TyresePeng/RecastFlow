@@ -32,6 +32,7 @@ export function useSessionsList(eventSourceImpl: EventSourceCtor = window.EventS
   const sessions = ref<SessionSummary[]>([])
   /** 流连接是否处于打开状态（onopen 置真，onerror 置假）。 */
   const live = ref(false)
+  const loading = ref(true)
   /** 初始 fetch 的失败原因（原始错误，视图层 describeError 归一展示）；有效帧到达即清除。 */
   const error = ref<unknown>(null)
 
@@ -82,10 +83,12 @@ export function useSessionsList(eventSourceImpl: EventSourceCtor = window.EventS
       sessions.value = await listSessions()
     } catch (e) {
       error.value = e
+    } finally {
+      loading.value = false
     }
     connect()
   }
   void refreshAndConnect()
 
-  return { sessions, live, error, stop }
+  return { sessions, live, loading, error, stop }
 }

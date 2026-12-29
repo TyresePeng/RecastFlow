@@ -117,7 +117,7 @@ node packages/cli/dist/index.js ui --global --no-open
 
 ## Token 消耗
 
-全局工作台的「运行会话 → Token 消耗」显示最近 7 天、30 天或自定义日期范围内的 Token 用量。「运行概览」也有快捷入口。可按项目、CLI 和模型筛选，也可以从会话排行打开会话详情。日期按 UTC 计算，已采集的用量随会话日志保存。启用后继续使用旧会话时，新产生的用量也会计入。
+全局工作台的「用量」（`/usage`）显示最近 7 天、30 天或自定义日期范围内的 Token 用量。「已使用模型」汇总已采集的模型请求与 Token。可按项目、CLI 和模型筛选，也可以从会话排行打开会话详情。日期按 UTC 计算，已采集的用量随会话日志保存。启用后继续使用旧会话时，新产生的用量也会计入。
 
 概览的「今日新开主会话」以本地日期为准。全局采集器收到 OpenCode 明确上报的父会话 ID 后，会将子会话归在主会话下；旧日志没有这个字段时仍独立显示。子会话的实际用量仍计入 Token 报表。升级后请用新版 `recastflow bind --global` 刷新采集器，并重启 OpenCode。
 
@@ -147,7 +147,7 @@ OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4317/api/token-usage/otlp/v1/l
 
 所有普通 CLI 会话在「运行会话」视图展示实时记录：
 
-- **工具时间线**：同一会话内有调用 ID 的开始和结束事件合为一行，显示操作对象、耗时和可用的结果。展开可查看路径、命令片段和原始事件。旧日志按已有信息显示。「正在做什么」实时显示最近仍在执行的工具。
+- **工具时间线**：事件时间按浏览器本地时区显示年月日和时分秒。同一会话内有调用 ID 的开始和结束事件合为一行，显示操作对象、耗时和可用的结果。展开可查看路径、命令片段和原始事件。旧日志按已有信息显示。「正在做什么」实时显示最近仍在执行的工具。
 - **文件面板**：「本次会话动了哪些文件」——从 Write/Edit/Read 的 tool_start 收集去重累积。
 - **代理和会话关系**：可按日志记录的代理标签过滤事件；父子关系只来自宿主显式记录。历史 `pipeline` 字段只作为声明展示，不从事件顺序或名称推断依赖关系。
 - **会话「已完成」**：OpenCode 的空闲表示本轮结束；Claude Code 的 `SessionEnd` 表示会话结束。这些状态不等于任务成功，显式失败或终态中的失败节点会显示为失败。
@@ -160,6 +160,24 @@ OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4317/api/token-usage/otlp/v1/l
 - **编辑**：markdown 编辑器，frontmatter（name/description）+ 正文；无 frontmatter 视为纯正文。
 - **GitHub 导入**：工具栏「从 GitHub 导入」→ 输入 `owner/repo` 或完整 URL（可带 `/tree/分支/子目录`）→ 发现仓库内全部 `SKILL.md`（目录名=技能名，description 进预览）→ 勾选导入。与内置同名/名字不合规的行禁选；本地同名行勾选后出现「覆盖同名」开关（不勾时导入按已存在跳过）。导入复用创建语义（墓碑复活 + 重建即启用）。私有仓库 / API 提额：设 `GITHUB_TOKEN`（或 `CAESARFLOW_GITHUB_TOKEN`）环境变量，UI 不做输入框。发现上限 60 技能/仓库；unauthenticated GitHub API 限流 60 次/h（一次发现固定消耗 2 次调用）。
 - **部署到 targets**（全局库模式）：targets chip 多选（缺省全选）→ POST `/api/skills/deploy` **整库部署**到**用户级 CLI 目录**（`~/.claude/skills/`、`~/.config/opencode/skills/`）——一次部署所有项目可用；覆盖已有文件前自动备份到 `~/.caesarflow/backup/`；行级「部署」按钮支持**单技能部署**（只写该技能产物，不触碰其他技能）。
+
+### 从会话生成 Skill
+
+在「技能」页点击「从会话生成 Skill」可打开用法指南。在项目根目录用支持该功能的 RecastFlow CLI 安装：
+
+```sh
+recastflow context-to-skill install
+```
+
+默认安装 Claude Code 命令和 OpenCode 技能，也可用 `--targets opencode` 或 `--targets claude-code` 只装一个。恢复原来的对话：Claude Code 运行 `/context-to-skill`（可加主题）；OpenCode 发普通消息，例如「用 `@context-to-skill` 整理刚才的评审流程」。如果试用时装过旧的 OpenCode 斜杠命令，先按安装器提示将旧文件移出命令目录。宿主从当前对话整理草稿；确认后保存到项目的 `skills/<名称>/SKILL.md`。返回指南点「刷新技能列表」，就能查看当前项目或全局工作台已识别项目里的新技能。全局库里的同名条目不会被替换；如果碰到重名，请另取名称。
+
+### 本机安装来源
+
+技能库 `/skills` 在同一张表中显示库内技能和本机安装技能。同名技能合为一行，保留库内描述和管理操作，并标注宿主。点击「查看」或技能名可在右侧抽屉阅读正文；有多个版本时可在抽屉内切换，默认显示库内版本。本机版本显示安装路径，仅在本机发现的技能也提供正文摘要。通过来源筛选「本机安装」可查看所有找到安装位置的技能。
+
+本机安装技能也可分类。分类按名称保存，同名版本共用；设为空可清除。全局模式将分类写入工作台的技能元数据，项目模式保存至该项目的 `.caesarflow/skill-categories.json`，安装目录和 `SKILL.md` 内容无需改动。
+
+点击「刷新本机安装」可重新扫描 Claude Code 和 OpenCode 的用户级技能目录，以及当前项目（全局模式下为已注册项目）的 `.claude/skills`、`.opencode/skills` 和 `.agents/skills` 等目录。支持 OpenCode 分组目录或顶层 Markdown 技能。安装来源显示磁盘上的文件，不代表当前 CLI 会话已加载它们；宿主插件或自定义配置注册的额外目录不在扫描范围内。
 
 ### 技能自动引导（auto-bootstrap）
 
@@ -182,7 +200,7 @@ OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4317/api/token-usage/otlp/v1/l
 
 ## 托管运行
 
-托管运行接受由 Agent、Command、人工 Gate 组成的单一线性链：仅无条件边，`maxParallel: 1`。不支持自动重试、分支、控制节点或自动审批。Web 只允许为一次运行覆盖 manifest 中声明的字符串或列表输入；命令通过 `RECASTFLOW_INPUTS_JSON` 读取这些值，命令文本不进行输入插值。
+网页已移除托管运行。已有记录仍可用下面的 CLI 命令访问。兼容的运行时接受由 Agent、Command、人工 Gate 组成的单一线性链：仅无条件边，`maxParallel: 1`。命令通过 `RECASTFLOW_INPUTS_JSON` 读取声明的输入，命令文本不进行输入插值。
 
 ```bash
 recastflow compile
@@ -229,11 +247,11 @@ recastflow ui        # 或 node packages/cli/dist/index.js ui --no-open
 
 壳与页面（全局观察模式下跨项目聚合；单项目模式行为不变）：
 
-- **壳**：左侧主导航（概览/流水线/运行会话/技能库）+ 主题三态切换（跟随系统/浅色/深色）+ 连接状态探针（15s 轮询 `/api/health`）+ 项目切换器沉底；窄屏（≤880px）侧栏折叠为图标栏。
-- **概览**（`/`）：自动发现项目数、运行中/阻塞/失败、今日会话、流程数量、CLI 分布、最近会话（深链直达详情）；零数据时给出「直接打开 CLI 开始工作」引导。
-- **流水线目录**（`/pipelines`）：按项目读取 `pipelines/generated/*.manifest.json`，展示校验结果、只读拓扑、声明的输入和部署预览。
-- **运行会话**（`/sessions`）：筛选观察记录；详情支持深链、复制会话 ID、导出 JSONL、自动跟随、按代理标签过滤和展开原始事件。
-- **托管运行**（`/runs`）：按项目查看历史、实时任务状态和创建时的拓扑，审批、取消或确认重试中断任务。
+- **会话**（`/sessions`，首页）：按项目筛选观察记录，桌面在全宽列表下方展开详情。「观察到的流程」显示记录中的节点和状态，虚线表示首次出现顺序；点击节点可筛选时间线。详情支持深链、已采集模型和 Token、复制会话 ID、导出 JSONL、自动跟随和展开原始事件。
+- **用量**（`/usage`）：全局模式下查看已使用模型、Token 趋势和会话排行。旧 `/sessions?tab=tokens` 链接会跳转。
+- **概览**（`/overview`）：跨项目会话状态、最近会话和技能使用趋势。
+- **流水线目录**（`/pipelines`）：按项目读取 `pipelines/generated/*.manifest.json`，展示校验结果、只读拓扑和部署预览。
+- **托管运行旧链接**（`/runs`）：显示停用说明和 CLI 历史访问指引。
 - **技能库**（`/skills`）：内置/本地技能卡片 + markdown 编辑 + 整库部署到 targets（见「技能库」小节）。
 - **全局模式**：流水线来源是所选项目；部署写入用户级 CLI 目录，观察器由 `bind --global` 单独维护。旧的 `<数据根>/pipelines/*.cf.yaml` 可通过只读迁移 API 取出，放进所属项目的 `pipelines/` 再编译。
 
@@ -241,7 +259,7 @@ recastflow ui        # 或 node packages/cli/dist/index.js ui --no-open
 
 浏览器用例位于 `packages/web/e2e/`，通过 `pnpm e2e` 单独运行：
 
-- `managed-run.spec.ts` — 只读目录、部署预览和确认、单次输入覆盖、审批与固定快照；
+- `pipeline-catalog.spec.ts` — 只读目录、部署预览和确认、项目绑定；
 - `sessions-live.spec.ts` — 列表实时性（直写 session 文件 → 列表页自动出现，不刷新）；
 - `project-switch.spec.ts` — 多项目切换（切换器换根：流水线列表随激活根切换并可还原）；
 - `session-observation.spec.ts` — 会话深链、记录事实和实时追加；
@@ -269,6 +287,8 @@ globalSetup 自管生命周期：mkdtemp 临时项目（demo pipeline 夹具）+
 | POST | `/api/runs/:id/approval`、`/cancel`、`/retry` | 审批传 `{ taskId, approved }`，重试传 `{ confirm: true }` |
 | GET | `/api/runs/:id/events`、`/stream` | 按 `?after=<seq>` 分页的事件，以及实时状态 SSE |
 | GET | `/api/templates` | 内置模板目录（pipelines / agents / skills 三表） |
+| GET | `/api/pipeline-templates/:name` | 查看内置流水线定义，不需项目 ID |
+| POST | `/api/pipeline-templates/:name/apply?projectId=…` | 传 `{ "confirm": true }`，只编译该模板，创建 `pipelines/<name>.cf.yaml` 与 `pipelines/generated/<name>.manifest.json`；同名返回 409，不部署 CLI |
 | GET | `/api/capabilities` | 适配器能力元数据（显示名/节点类型/条件模式/观察能力，前端值域收敛用） |
 | GET | `/api/health` | 健康探针（pid + 版本，壳侧栏连接状态用） |
 | GET | `/api/sessions` | 会话列表（按开始时间倒序；全局模式聚合全部项目并附 projectId/projectName） |
@@ -462,7 +482,7 @@ packages/
   runtime/    @recastflow/runtime  SQLite、线性任务执行与人工审批
   cli/        @recastflow/cli       编译、部署、观察和托管运行命令
   server/     @recastflow/server    fastify REST（pipelines/sessions/skills）+ chokidar 会话聚合 + SSE 实时推送
-  web/        @recastflow/web       Vue 3 工作台：目录、观察会话、托管运行和技能库
+  web/        @recastflow/web       Vue 3 工作台：会话、技能、用量与流水线目录
 ```
 
 下游包只允许从 `@recastflow/core` 的 barrel 导入（公共 API surface 有契约测试钉住）。
@@ -486,7 +506,7 @@ pnpm -r test   # 按包跑测试
 
 正式发版使用 [Release 工作流](../.github/workflows/release.yml)。首次使用前，在 npm 上创建对 `@recastflow` 的包有读写权限的访问令牌，并添加为 GitHub 仓库的机密 `NPM_TOKEN`（Settings → Secrets and variables → Actions）。
 
-之后每次发版，在仓库的 Actions 页面选择 "Release"，点击 "Run workflow"，输入新的版本号。工作流会校验版本号，更新六个包的版本，运行 lint 和单元测试，把版本修改提交到所选分支并打上 `v<版本>` 标签，然后按 `core` → `compiler` → `adapters` → `runtime` → `server` → `cli` 的顺序发布到 npm。版本号必须高于当前版本，并且没有发布过。发布中途失败时，用同一个版本号重新运行，已经在 npm 上的包会被跳过。发布后单独安装 CLI 即可。
+发版时在 Actions 的 "Release" 工作流中输入目标版本。工作流会在需要时更新六个包的版本，运行 lint 和单元测试并打包，再提交版本修改和创建 `v<版本>` 标签。按 `core` → `compiler` → `adapters` → `runtime` → `server` → `cli` 的顺序发布到 `next`；六包齐全后再依序提升到 `latest`。如果标签已创建但发布中断，请从同一个 `v<版本>` 标签重新触发（`gh workflow run release.yml --ref v<版本> -f version=<版本>`）；只有标签与构建提交一致时才能继续。发布后单独安装 CLI 即可。
 
 需要在本机检查发布包时，在工作区根目录通过 `pnpm test`、`pnpm lint` 和 `pnpm e2e` 后生成：
 
@@ -509,6 +529,7 @@ npm 包页面的正文来自 [`packages/cli/README.md`](../packages/cli/README.m
 - **登录自启仅覆盖 macOS / Windows**：LaunchAgent 与启动文件夹 VBS 分别在 darwin / win32 安装；Linux 靠懒启动兜底（首次监控事件唤起服务），重启后到首次 CLI 会话之间 4317 不可用。
 - **GitHub 导入的 URL 简化**：`/tree/` 形态的 ref 只取单段（分支名含斜杠的仓库请用短格式 + 显式 ref 参数）；仅支持公开仓库直连（私有仓经 env token）；不支持 Claude 插件 marketplace 等非 `SKILL.md` 布局的仓库。
 - **分支条件是 prompt/CLI 指令级软约束**：`when: on-success / on-failure` 编译进入口命令文本，依赖 CLI 遵循指令——不是运行时强制调度；不要把它当作事务性分支保证。
+- **模板重名检查**：应用模板会检查目标文件名、现有 manifest 和 YAML 声明。工作台不会加载 TypeScript 源码；如果某个未编译的 TypeScript 文件以不同文件名声明了同名流水线，请先重命名或在 CLI 编译现有定义。
 - **卸载后的自动清理依赖 CLI 事件**：npm、pnpm 和 yarn 不执行卸载脚本。卸载包之后，要等下一次 Claude Code 或 OpenCode 事件触发采集器，再经过约 60 秒的宽限期，全局绑定才会自动移除；这期间不再使用 CLI 时，绑定会一直保留。希望立即清理时运行 `recastflow unbind --global`。`verify:hooks` 是项目级 CLI 冒烟检查，要求同一会话出现配对的节点起止事件，报告保存在本次临时项目中。`--dry-run` 仍会向临时项目部署，但跳过轮询和报告。自动化录制器测试使用模拟事件，不能替代在真实 Claude Code 和 OpenCode 上分别验证全局绑定、退出与恢复。
 - **激活制下 activate 影响未指定项目的请求**：`recastflow ui --projects` 的激活根由多标签页共享；全局服务按显式项目选择查找流水线和托管运行，`activate` 仅校验项目是否存在。
 - **会话终态依赖 CLI 生命周期信号**：opencode 侧 `session.status`（busy/idle）与 claude 侧 `SessionEnd`/resume 上报终态与复活（session_active）；进程被 kill -9 / 断电等收不到信号的退出仍无终态——列表 UI 对超过 30 分钟无事件的「运行中」会话降级显示为「未知」兜底。

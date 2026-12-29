@@ -36,10 +36,12 @@ export type PipelineSummary = {
   error?: string
   manifestHash?: string
   projectId?: string
+  managed?: ManagedTarget[]
 }
 
+type ManagedTarget = { target: Target; supported: boolean; error?: string }
 export type ManifestDetail = { name: string; projectId: string; manifest: { manifestHash: string; pipeline: Pipeline };
-  managed: { target: Target; supported: boolean; error?: string }[] }
+  managed: ManagedTarget[] }
 export type ManagedSummary = { id: string; createdAt: number; target: Target; status: string; pipeline: string; manifestHash: string }
 export type ManagedRun = Omit<ManagedSummary, 'pipeline' | 'manifestHash'> & {
   manifest: ManifestDetail['manifest']; error?: string;
@@ -52,19 +54,25 @@ export function startManagedRun(name: string, body: { manifestHash: string; targ
 export function listManagedRuns(projectId?: string) {
   return rawRequest('GET', projectPath('/api/runs', projectId)).then(expectData<ManagedSummary[]>)
 }
+function runPath(id: string, suffix: string, projectId?: string) {
+  return projectPath(`/api/runs/${encodeURIComponent(id)}${suffix}`, projectId)
+}
 export function getManagedRun(id: string, projectId?: string) {
-  return rawRequest('GET', projectPath(`/api/runs/${encodeURIComponent(id)}`, projectId)).then(expectData<ManagedRun>)
+  return rawRequest('GET', runPath(id, '', projectId)).then(expectData<ManagedRun>)
 }
 export function managedRunStream(id: string, projectId?: string) {
-  return projectPath(`/api/runs/${encodeURIComponent(id)}/stream`, projectId)
+  return runPath(id, '/stream', projectId)
 }
 export function actOnManagedRun(id: string, action: 'cancel' | 'approval' | 'retry', projectId?: string, decision?: { approved: boolean; taskId: string }) {
-  return rawRequest('POST', projectPath(`/api/runs/${encodeURIComponent(id)}/${action}`, projectId),
+  return rawRequest('POST', runPath(id, `/${action}`, projectId),
     action === 'approval' ? decision : action === 'retry' ? { confirm: true } : {}).then(expectData<ManagedRun>)
 }
 
 export function getPipelineManifest(name: string, projectId?: string): Promise<ManifestDetail> {
   return rawRequest('GET', projectPath(`/api/pipelines/${encodeURIComponent(name)}`, projectId)).then(expectData<ManifestDetail>)
+}
+export function getPipelineSourceCount(projectId?: string) {
+  return rawRequest('GET', projectPath('/api/pipeline-sources', projectId)).then(expectData<{ count: number }>)
 }
 
 /** pipeline 请求的项目上下文；缺省保持旧的“激活项目”语义。 */
@@ -154,6 +162,33 @@ export type SkillSummary = {
 /** GET /api/skills/:name：SKILL.md 原文（本地）或内置表正文（编辑器原文回填）。 */
 export type SkillDetail = { name: string; source: 'local' | 'builtin'; body: string }
 
+export type InstalledSkill = { name: string; description: string; preview?: string; category?: string; installations: {
+  target: Target; scope: 'user' | 'project'; path: string; project?: string; compatibility?: true
+}[] }
+
+export function listInstalledSkills(): Promise<InstalledSkill[]> {
+  return rawRequest('GET', '/api/installed-skills').then(expectData<InstalledSkill[]>)
+}
+
+export function getPipelineTemplate(name: string): Promise<Pipeline> {
+  return rawRequest('GET', `/api/pipeline-templates/${encodeURIComponent(name)}`).then(expectData<Pipeline>)
+}
+
+export function applyPipelineTemplate(name: string, projectId: string): Promise<{ name: string; projectId: string }> {
+  return rawRequest('POST', projectPath(`/api/pipeline-templates/${encodeURIComponent(name)}/apply`, projectId),
+    { confirm: true }).then(expectData<{ name: string; projectId: string }>)
+}
+
+export function getInstalledSkill(name: string, path: string): Promise<{ path: string; body: string }> {
+  return rawRequest('GET', `/api/installed-skills/detail?${new URLSearchParams({ name, path })}`)
+    .then(expectData<{ path: string; body: string }>)
+}
+
+export function updateInstalledSkillCategory(name: string, category: string | null): Promise<{ ok: true; name: string; category: string | null }> {
+  return rawRequest('PATCH', `/api/installed-skills/category?${new URLSearchParams({ name })}`, { category })
+    .then(expectData<{ ok: true; name: string; category: string | null }>)
+}
+
 /**
  * POST /api/skills/deploy 成功载荷：results 形状与 pipelines deploy 一致；
  * warnings 仅 planned 分支携带（技能部署无 DSL loader，恒为空数组——键
@@ -200,7 +235,7 @@ export type SessionEventsPage = {
  * 根下含 pipelines/ 目录（可注册但无效的根，切换器据此加标记）。server
  * 保证主根恒在首位、其余按 id 序；无多根时只返回主根本身。
  */
-export type ProjectSummary = { id: string; path: string; valid: boolean; name?: string }
+export type ProjectSummary = { id: string; path: string; valid: boolean; name?: string; root?: string; templateWritable?: boolean }
 
 /**
  * 归一化的 API 错误：所有非 2xx 响应都抛本类型。payload 是服务端响应体的
@@ -333,7 +368,7 @@ export function listSessionEvents(id: string, cursor = 0, limit = 50): Promise<S
 }
 
 /** GET /api/health：连接状态探针（App 壳侧栏实时指示灯用）。 */
-type Health = { ok: true; pid: number; version: string; scope?: 'global' }
+type Health = { ok: true; pid: number; version: string; scope?: 'global'; projectId?: string }
 export function getHealth(): Promise<Health> {
   return rawRequest('GET', '/api/health').then((r) => expectData<Health>(r))
 }

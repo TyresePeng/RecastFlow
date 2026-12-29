@@ -29,17 +29,22 @@ export function summarizeTokenUsage(
 ): TokenUsageReport {
   const totals = emptyTokenTotals()
   const models = new Set<string>()
+  const byModel = new Map<string | null, ReturnType<typeof emptyTokenTotals>>()
   const ranked: TokenUsageReport['sessions'] = []
   const daily = Array.from({ length: (options.end - options.start) / DAY }, (_, index) => ({
     date: new Date(options.start + index * DAY).toISOString().slice(0, 10), ...emptyTokenTotals(),
   }))
   for (const { project, run } of sessions) {
     if ((options.projectId && options.projectId !== project.id) || (options.cli && options.cli !== run.cli)) continue
-    const seen = new Set<string>()
+    const seen = new Map<string, TokenUsageEvent>()
     const session = emptyTokenTotals()
     for (const event of run.events) {
-      if (event.event !== 'token_usage' || seen.has(event.usageId)) continue
-      seen.add(event.usageId)
+      if (event.event !== 'token_usage') continue
+      const first = seen.get(event.usageId)
+      if (!first) seen.set(event.usageId, event)
+      else if (first.model === null && event.model !== null) seen.set(event.usageId, { ...first, model: event.model })
+    }
+    for (const event of seen.values()) {
       if (event.ts < options.start || event.ts >= options.end) continue
       if (event.model !== null) models.add(event.model)
       if (options.model && event.model !== options.model) continue
@@ -47,12 +52,17 @@ export function summarizeTokenUsage(
       addTokenUsage(totals, event)
       addTokenUsage(day, event)
       addTokenUsage(session, event)
+      const model = byModel.get(event.model) ?? emptyTokenTotals()
+      addTokenUsage(model, event)
+      byModel.set(event.model, model)
     }
     const { input, output, total, requests } = session
     if (requests) ranked.push({ id: run.id, projectId: project.id, projectName: project.name, cli: run.cli, input, output, total, requests })
   }
   ranked.sort((a, b) => b.total - a.total || a.projectId.localeCompare(b.projectId) || a.id.localeCompare(b.id))
-  return { totals, daily, models: [...models].sort(), sessions: ranked.slice(0, 50) }
+  const modelTotals = [...byModel].map(([model, { total, requests }]) => ({ model, total, requests }))
+    .sort((a, b) => b.total - a.total || (a.model ?? '').localeCompare(b.model ?? ''))
+  return { totals, daily, models: [...models].sort(), modelTotals, sessions: ranked.slice(0, 50) }
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {

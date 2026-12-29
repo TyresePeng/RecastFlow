@@ -9,7 +9,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import * as http from 'node:http'
 import { tmpdir } from 'node:os'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { buildServer } from '../src/server.js'
@@ -113,8 +113,8 @@ describe('GET /api/sessions', () => {
     expect(res.statusCode).toBe(200)
     // 精确形状断言：不含 events 键（大数组由 :id / SSE 按需拉取）
     expect(res.json()).toEqual([
-      { id: 's1', pipeline: 'feature-dev', cli: 'claude-code', startedAt: 1, nodeStates: { specify: 'running' } },
-      { id: 'older', pipeline: '', cli: null, startedAt: null, nodeStates: { a: 'running' } },
+      { id: 's1', pipeline: 'feature-dev', cli: 'claude-code', startedAt: 1, nodeStates: { specify: 'running' }, projectId: basename(root), projectRoot: root, projectName: basename(root) },
+      { id: 'older', pipeline: '', cli: null, startedAt: null, nodeStates: { a: 'running' }, projectId: basename(root), projectRoot: root, projectName: basename(root) },
     ])
   })
 })
@@ -230,10 +230,7 @@ describe('GET /api/sessions/stream (global list SSE)', () => {
     const coll = collector<unknown[]>(res)
 
     await coll.waitFor(1, 3000)
-    expect(coll.chunks[0]).toEqual([
-      { id: 's1', pipeline: 'feature-dev', cli: 'claude-code', startedAt: 1, nodeStates: { specify: 'running' } },
-      { id: 'older', pipeline: '', cli: null, startedAt: null, nodeStates: { a: 'running' } },
-    ])
+    expect(coll.chunks[0]).toEqual((await server.inject('/api/sessions')).json())
   })
 
   it('treats an empty list as a valid snapshot (no sessions on disk)', { timeout: 10000 }, async () => {
@@ -259,7 +256,7 @@ describe('GET /api/sessions/stream (global list SSE)', () => {
     // 真实写盘：chokidar 'add' → 增量摄取 → onUpdate → 全量快照重推
     writeFileSync(join(SESSIONS_DIR(), 's2.jsonl'), [SESSION_START(2, 'demo')].join('\n'))
     await coll.waitFor(2, 10000)
-    expect(coll.chunks[1]).toEqual([
+    expect(coll.chunks[1]).toMatchObject([
       { id: 's2', pipeline: 'demo', cli: 'claude-code', startedAt: 2, nodeStates: {} },
       { id: 's1', pipeline: 'feature-dev', cli: 'claude-code', startedAt: 1, nodeStates: { specify: 'running' } },
     ])
@@ -275,7 +272,7 @@ describe('GET /api/sessions/stream (global list SSE)', () => {
     // 任何会话变更都重推整份列表（忽略回调的会话 id）：直接喂 store 验证推送链路
     server.sessionsStore.appendLines('s1', [NODE_START(3, 'review')])
     await coll.waitFor(2, 2000)
-    expect(coll.chunks[1]).toEqual([
+    expect(coll.chunks[1]).toMatchObject([
       { id: 's1', pipeline: 'feature-dev', cli: 'claude-code', startedAt: 1, nodeStates: { specify: 'running', review: 'running' } },
     ])
   })

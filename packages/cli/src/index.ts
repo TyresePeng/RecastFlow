@@ -27,6 +27,7 @@ import { scanProjectRoots } from './projects.js'
 import { CLI_VERSION } from './version.js'
 import { buildRunPlan, formatRunPlan } from './run.js'
 import { runCompileCommand } from './compile.js'
+import { installContextToSkill } from './context-to-skill.js'
 import { manageRun, runManagedFile } from './managed-run.js'
 
 const program = new Command()
@@ -35,6 +36,23 @@ program
   .name('recastflow')
   .description('Visual pipeline orchestrator for Claude Code & opencode')
   .version(CLI_VERSION)
+
+program
+  .command('context-to-skill')
+  .description('Set up conversation-to-skill instructions for a project')
+  .command('install')
+  .description('Install the project-local Claude Code command and OpenCode skill')
+  .option('--targets <targets>', 'comma-separated CLIs (default: claude-code,opencode)')
+  .option('--cwd <dir>', 'project root', process.cwd())
+  .action((options: { cwd: string; targets?: string }) => {
+    try {
+      for (const line of installContextToSkill(options.cwd, options.targets)) console.log(line)
+      console.log('In the original conversation, use /context-to-skill [topic] in Claude Code or mention @context-to-skill in a normal OpenCode message.')
+    } catch (error) {
+      console.error(`error: ${error instanceof Error ? error.message : String(error)}`)
+      process.exitCode = 1
+    }
+  })
 
 program
   .command('compile')

@@ -54,6 +54,17 @@ jobs:
             echo "::error::Version '$version' must have the form 1.0.1."
             exit 1
           fi
+          tag="refs/tags/v$version"
+          if git ls-remote --exit-code origin "$tag" >/dev/null; then
+            git fetch --no-tags origin "$tag:$tag"
+            if [ "$(git rev-parse "$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+              echo "::error::v$version points to a different commit. Rerun the original release or dispatch from tag v$version."
+              exit 1
+            fi
+          elif [ "$?" -ne 2 ]; then
+            echo '::error::Could not check the remote release tag.'
+            exit 1
+          fi
           current="$(node -p "require('./packages/core/package.json').version")"
           for package in "${packages[@]}"; do
             other="$(node -p "require('./packages/$package/package.json').version")"
@@ -106,6 +117,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm test
+      - run: pnpm run pack:release --pack-destination ./release
 
       - name: Commit the version and tag the release
         env:
@@ -124,13 +136,19 @@ jobs:
             echo "The version bump is already committed."
           fi
           if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "Tag v$version already exists."
+            tag="refs/tags/v$version"
+            git fetch --no-tags origin "$tag:$tag"
+            if [ "$(git rev-parse "$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+              echo "::error::Tag v$version does not match the commit being published."
+              exit 1
+            fi
+          elif [ "$?" -ne 2 ]; then
+            echo '::error::Could not check the remote release tag.'
+            exit 1
           else
             git tag "v$version"
             git push origin "v$version"
           fi
-
-      - run: pnpm run pack:release --pack-destination ./release
 
       - name: Publish to npm
         env:
@@ -145,5 +163,19 @@ jobs:
               echo "@recastflow/$package@$version is already on npm, skipping it."
               continue
             fi
-            npm publish "./release/recastflow-$package-$version.tgz" --access public
+            npm publish "./release/recastflow-$package-$version.tgz" --access public --tag next
+          done
+          for package in core compiler adapters runtime server cli; do
+            name="@recastflow/$package"
+            latest="$(npm view "$name" dist-tags.latest)"
+            if [ "$latest" = "$version" ]; then continue; fi
+            if [ -n "$latest" ] && node -e '
+              const [current, release] = process.argv.slice(1).map(v => v.split(/[.-]/).slice(0, 3).map(Number))
+              const different = current.findIndex((part, i) => part !== release[i])
+              process.exit(different >= 0 && current[different] > release[different] ? 0 : 1)
+            ' "$latest" "$version"; then
+              echo "$name already has a newer latest version ($latest)."
+              continue
+            fi
+            npm dist-tag add "$name@$version" latest
           done

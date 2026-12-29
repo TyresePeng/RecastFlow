@@ -65,6 +65,16 @@ afterEach(async () => {
 })
 
 describe('GET /api/projects', () => {
+  it('rejects a scoped session link after activation changes to a root with the same session ID', async () => {
+    writeFileSync(join(SESSIONS_DIR(rootB), 'sa.jsonl'), SESSION_START(2, 'beta-flow'))
+    server = buildServer({ projectRoot: rootA, projects: [rootB] })
+    const url = '/api/sessions/sa'
+    const scope = `?projectId=${encodeURIComponent(basename(rootA))}`
+    expect((await server.inject(`${url}${scope}`)).json().pipeline).toBe('alpha-flow')
+    expect((await server.inject({ method: 'POST', url: `/api/projects/${basename(rootB)}/activate` })).statusCode).toBe(200)
+    for (const suffix of ['', '/events', '/stream']) expect((await server.inject(`${url}${suffix}${scope}`)).statusCode).toBe(404)
+    expect((await server.inject(url)).json().pipeline).toBe('beta-flow')
+  })
   it('lists only the main root when no projects option is given (single-root regression)', async () => {
     server = buildServer({ projectRoot: rootA })
     const res = await server.inject({ method: 'GET', url: '/api/projects' })

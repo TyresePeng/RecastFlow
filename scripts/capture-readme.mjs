@@ -106,7 +106,9 @@ try {
   saveSession(store, 'checkout-demo', recent, [
     ...tool(1500, 'skill', '加载结账评审清单', { skill: 'checkout-checklist' }),
     ...tool(2500, 'read', '读取结账逻辑', { path: 'src/checkout.ts' }),
+    [5800, { event: 'node_start', node: 'checkout-test-agent' }],
     ...tool(6500, 'apply_patch', '补充结账回归测试', { path: 'src/checkout.test.ts' }),
+    [10500, { event: 'node_done', node: 'checkout-test-agent' }],
     ...tool(11500, 'bash', '运行结账回归测试', { command: 'pnpm test -- checkout' }, 3100, 1),
     usage(16000, 'web-checkout', 96300, 4250, 154200),
     [18000, { event: 'session_end', status: 'failed' }],
@@ -135,7 +137,7 @@ try {
     ])
   }
 
-  app = buildServer({ dataRoot, deployRoot, webDist })
+  app = buildServer({ dataRoot, deployRoot, installedSkillsHome: deployRoot, webDist })
   const base = await app.listen({ host: '127.0.0.1', port: 0 })
   for (const [name, description, category, body] of [
     ['checkout-checklist', '修改结账流程前，先覆盖折扣、库存与支付校验。', '回归测试', '1. 阅读现有结账测试。\n2. 为失败路径补测试。\n3. 运行结账回归测试。'],
@@ -166,6 +168,9 @@ try {
   await page.setViewportSize({ width: 1440, height: 1100 })
   await page.goto(`${base}/sessions/checkout-demo?projectId=${encodeURIComponent(store.id)}`)
   await page.getByTestId('session-relationships').getByRole('link', { name: 'checkout-test-agent' }).waitFor()
+  const observed = page.getByTestId('session-observed-graph')
+  await observed.getByRole('button', { name: 'checkout-test-agent', exact: true }).waitFor()
+  await observed.locator('.vue-flow__edge-path[d]').waitFor({ state: 'attached' })
   await page.getByTestId('auto-follow').click()
   await page.getByTestId('files-panel').locator('summary').click()
   await page.getByTestId('timeline-row').filter({ hasText: '运行结账回归测试' }).click()
@@ -173,10 +178,16 @@ try {
   await shot('session-detail', page.locator('section.detail').filter({ has: page.getByTestId('session-relationships') }))
 
   await page.setViewportSize({ width: 1600, height: 960 })
+  await page.goto(`${base}/pipelines/library/templates/bugfix`)
+  await page.getByRole('combobox', { name: '目标项目' }).click()
+  await page.getByRole('option', { name: 'Storefront', exact: true }).click()
+  await page.getByTestId('cf-node').nth(3).waitFor()
+  await page.locator('.vue-flow__edge-path[d]').first().waitFor({ state: 'attached' })
+  await shot('pipeline-template-detail')
+
   await page.goto(`${base}/pipelines?projectId=${encodeURIComponent(store.id)}`)
   await page.getByRole('link', { name: 'checkout-review', exact: true }).click()
   await page.getByTestId('cf-node').nth(2).waitFor()
-  await page.getByRole('textbox', { name: /scenario/ }).fill('折扣与库存校验')
   await shot('pipeline-catalog-detail')
 
   await page.getByRole('button', { name: '预览部署', exact: true }).click()
@@ -185,26 +196,26 @@ try {
   await shot('deploy-preview')
   await page.getByTestId('deploy-close').click()
 
-  await page.getByRole('button', { name: '开始托管运行', exact: true }).click()
-  await page.getByRole('button', { name: '批准', exact: true }).waitFor()
-  await page.getByTestId('managed-run-graph').getByTestId('cf-node').nth(2).waitFor()
-  await shot('managed-run-detail')
-
   await page.setViewportSize({ width: 1600, height: 780 })
   await page.goto(`${base}/skills`)
   await page.getByRole('button', { name: 'checkout-checklist', exact: true }).waitFor()
   await page.getByRole('row').filter({ hasText: 'checkout-checklist' }).getByText('opencode · current · configured', { exact: true }).waitFor()
   await shot('skill-library')
+  const conversationGuide = '从会话生成 Skill'
+  await page.getByRole('button', { name: conversationGuide, exact: true }).click()
+  const guide = page.getByRole('dialog', { name: conversationGuide, exact: true })
+  await guide.getByText('recastflow context-to-skill install', { exact: true }).waitFor()
+  await shot('context-to-skill-guide')
 
   await page.setViewportSize({ width: 1440, height: 1060 })
-  await page.goto(`${base}/`)
+  await page.goto(`${base}/overview`)
   await page.getByTestId('overview-recent').waitFor()
   await page.getByRole('heading', { name: '技能使用', exact: true }).waitFor()
   await page.getByTestId('skill-day-value').waitFor()
   await shot('workbench-overview')
 
   await page.setViewportSize({ width: 1440, height: 1480 })
-  await page.goto(`${base}/sessions?tab=tokens`)
+  await page.goto(`${base}/usage`)
   await page.getByRole('button', { name: '切换为输入与输出' }).click()
   await page.getByRole('navigation', { name: 'Token 会话排行分页' }).waitFor()
   await shot('token-dashboard')

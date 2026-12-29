@@ -6,11 +6,12 @@
 defineProps<{
   title: string
   hint?: string
+  align?: 'start' | 'center'
 }>()
 </script>
 
 <template>
-  <div data-testid="empty-state" class="empty">
+  <div data-testid="empty-state" class="empty" :class="{ 'align-start': align === 'start' }">
     <p class="title">{{ title }}</p>
     <p v-if="hint !== undefined && hint !== ''" class="hint">{{ hint }}</p>
     <div v-if="$slots.default" class="actions">
@@ -31,6 +32,7 @@ defineProps<{
   background: var(--cf-surface-muted);
   text-align: center;
 }
+.empty.align-start { align-items: flex-start; text-align: start; }
 .title {
   margin: 0;
   font-size: var(--cf-font-size-md);

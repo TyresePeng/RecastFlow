@@ -67,3 +67,14 @@ it('runs a project-owned command, persists approval, and keeps the original grap
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+it('does not expose the retired run demo endpoint', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rf-demo-api-'))
+  const app = buildServer({ projectRoot: root })
+  try {
+    expect((await app.inject({ method: 'POST', url: '/api/demo/runs' })).statusCode).toBe(404)
+  } finally {
+    await app.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})

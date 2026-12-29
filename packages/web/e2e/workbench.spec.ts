@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 test('skill trend shows daily counts and supports keyboard navigation', async ({ page }) => {
@@ -13,7 +13,7 @@ test('skill trend shows daily counts and supports keyboard navigation', async ({
       { name: 'brainstorming', calls: 3, confirmedLoads: 0, daily: { [today]: 1, [yesterday]: 2 }, sessions: [] },
     ],
   } }))
-  await page.goto(`${process.env.CAESARFLOW_E2E_BASE}/`)
+  await page.goto(`${process.env.CAESARFLOW_E2E_BASE}/overview`)
   const panel = page.getByRole('region', { name: '技能使用统计' })
   const current = panel.getByRole('button', { name: `${today}（UTC）：4 次调用` })
   await current.hover()
@@ -72,4 +72,35 @@ test('creates skills in a dialog and deploys a selection to one CLI', async ({ p
   expect(existsSync(join(root, '.claude/skills/batch-first/SKILL.md'))).toBe(true)
   expect(existsSync(join(root, '.claude/skills/batch-second/SKILL.md'))).toBe(true)
   expect(existsSync(join(root, '.claude/skills/batch-untouched/SKILL.md'))).toBe(false)
+})
+
+test('guides conversation extraction and opens the saved project skill after refresh', async ({ page }) => {
+  const root = process.env.CAESARFLOW_E2E_PROJECT!
+  const directory = join(root, 'skills/conversation-checklist')
+  const title = '从会话生成 Skill'
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${process.env.CAESARFLOW_E2E_BASE}/skills`)
+  const entry = page.getByRole('button', { name: title })
+  await expect(entry).toBeVisible()
+  await entry.click()
+  const guide = page.getByRole('dialog', { name: title })
+  await expect(guide).toContainText('recastflow context-to-skill install')
+  await expect(guide).toContainText('/context-to-skill')
+  await expect(guide).toContainText('@context-to-skill')
+  await expect(guide).toContainText('原来的对话')
+  await expect(guide).toContainText('skills/<名称>/SKILL.md')
+  expect(await guide.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  try {
+    // A native CLI writes this file after the user's review; simulate only that boundary.
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'SKILL.md'), '---\nname: conversation-checklist\ndescription: A saved conversation skill\n---\n\n# Release checklist from the conversation\n')
+    await guide.getByRole('button', { name: '刷新技能列表' }).click()
+    await expect(guide).toBeHidden()
+    await expect(entry).toBeFocused()
+    const row = page.getByRole('row').filter({ hasText: 'conversation-checklist' })
+    await row.getByRole('button', { name: '查看' }).click()
+    await expect(page.getByText('Release checklist from the conversation', { exact: true })).toBeVisible()
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })

@@ -6,14 +6,17 @@ import AppCombobox from './ui/AppCombobox.vue'
 import AppSelect from './ui/AppSelect.vue'
 
 const projects = ref<ProjectSummary[]>([])
+const props = defineProps<{ project?: string; initialCli?: string }>()
 const available = ref(false)
 const checking = ref(true)
 const connectionError = ref(false)
 const range = ref('7')
 const from = ref('')
 const to = ref('')
-const projectId = ref('')
-const cli = ref('')
+const projectId = ref(props.project ?? '')
+const cli = ref(props.initialCli === 'opencode' || props.initialCli === 'claude-code' ? props.initialCli : '')
+watch(() => props.project, value => { projectId.value = value ?? '' })
+watch(() => props.initialCli, value => { cli.value = value === 'opencode' || value === 'claude-code' ? value : '' })
 const model = ref('')
 const refresh = ref(0)
 const report = ref<TokenUsageReport | null>(null)
@@ -111,6 +114,7 @@ const dateLabels = computed(() => {
 })
 const rankPages = computed(() => Math.max(1, Math.ceil((report.value?.sessions.length ?? 0) / rankPageSize)))
 const sessions = computed(() => report.value?.sessions.slice((rankPage.value - 1) * rankPageSize, rankPage.value * rankPageSize) ?? [])
+const rankedModels = computed(() => (report.value?.modelTotals ?? []).slice(0, 8))
 
 function selectDate(date: string): void {
   hoveredDate.value = ''
@@ -206,7 +210,7 @@ watch([available, filters, refresh], async ([enabled, query], previous, onCleanu
     <p v-else-if="dateError" class="token-state" role="status">{{ dateError }}</p>
     <p v-else-if="error" class="token-state" role="status">暂时无法加载 Token 统计。 <button class="cf-button" type="button" @click="refresh++">重试</button></p>
     <p v-else-if="report === null" class="token-state" role="status">正在加载…</p>
-    <p v-else-if="!totals?.requests" class="token-state">此范围暂无用量数据。启用采集后的用量会保存在这里。</p>
+    <p v-else-if="!totals?.requests" class="token-state">此范围暂无已采集的用量。可以切换时间或筛选；也可先查看 <RouterLink to="/sessions">会话</RouterLink> 确认接入情况。</p>
     <template v-else>
       <section class="usage-summary" aria-label="用量概览">
         <div class="summary-heading">
@@ -272,6 +276,16 @@ watch([available, filters, refresh], async ([enabled, query], previous, onCleanu
           </dl>
         </div>
       </section>
+      <section v-if="rankedModels.length" class="token-box" aria-label="已使用模型">
+        <header><h3>已使用模型</h3><span class="muted">按已记录的 Token 排序 · 最多 8 个</span></header>
+        <div class="rank-scroll"><table class="rank-table">
+          <thead><tr><th scope="col">模型</th><th scope="col">请求</th><th scope="col">总 Token</th></tr></thead>
+          <tbody><tr v-for="row in rankedModels" :key="row.model ?? undefined">
+            <td><button v-if="row.model" type="button" class="cf-button" :aria-pressed="model === row.model" @click="model = model === row.model ? '' : row.model">{{ row.model }}</button><span v-else>模型未采集</span></td>
+            <td>{{ format.format(row.requests) }}</td><td :title="exactTokens(row.total)">{{ displayCount(row.total) }}</td>
+          </tr></tbody>
+        </table></div>
+      </section>
       <section class="token-box" aria-label="会话用量排行">
         <header><h3>会话用量排行</h3><span class="muted">按总 Token 排序 · 前 {{ report.sessions.length }} 个</span></header>
         <div class="rank-scroll" tabindex="0" role="region" aria-label="会话用量排行表格">
@@ -282,7 +296,7 @@ watch([available, filters, refresh], async ([enabled, query], previous, onCleanu
                 <th scope="row">
                   <div class="rank-identity">
                     <span class="rank-number">{{ (rankPage - 1) * rankPageSize + index + 1 }}</span>
-                    <RouterLink :to="{ path: `/sessions/${encodeURIComponent(session.id)}`, query: { projectId: session.projectId } }">
+                    <RouterLink :to="{ path: `/sessions/${encodeURIComponent(session.id)}`, query: { projectId: session.projectId, ...(projectId ? { project: projectId } : {}) } }">
                       <strong :title="session.projectName">{{ session.projectName }}</strong><span class="muted" :title="session.id">{{ session.id }} · {{ session.cli ?? '未知 CLI' }}</span>
                     </RouterLink>
                   </div>

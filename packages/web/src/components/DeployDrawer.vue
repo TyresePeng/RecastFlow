@@ -225,13 +225,13 @@ function diffFor(target: string, path: string): DiffLine[] {
 <template>
   <aside class="drawer" data-testid="deploy-drawer">
     <header class="drawer-head">
-      <h2>部署</h2>
-      <button data-testid="deploy-close" type="button" aria-label="关闭部署面板" @click="emit('close')">关闭</button>
+      <h2>部署预览</h2>
+      <button class="cf-button" data-testid="deploy-close" type="button" aria-label="关闭部署面板" @click="emit('close')">关闭</button>
     </header>
 
     <section class="targets">
       <!-- 标题即 DSL 字段名 targets，保留英文 -->
-      <h3>targets</h3>
+      <h3>部署目标</h3>
       <label v-for="t in props.targets" :key="t" class="target-row">
         <input
           v-model="selected"
@@ -246,6 +246,7 @@ function diffFor(target: string, path: string): DiffLine[] {
 
     <button
       data-testid="deploy-diff"
+      class="cf-button"
       type="button"
       :disabled="diffing || selected.length === 0"
       @click="generateDiff"
@@ -318,6 +319,7 @@ function diffFor(target: string, path: string): DiffLine[] {
 
     <button
       data-testid="deploy-confirm-write"
+      class="cf-button cf-button--primary"
       type="button"
       :disabled="!writeEnabled"
       @click="deploy"
@@ -349,7 +351,7 @@ function diffFor(target: string, path: string): DiffLine[] {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 540px;
+  width: min(540px, 100vw);
   overflow-y: auto;
   background: var(--cf-surface);
   border-left: 1px solid var(--cf-border);

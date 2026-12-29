@@ -1,6 +1,6 @@
 # RecastFlow
 
-**Turn a good AI coding session into a workflow you can run again.** RecastFlow is a local browser workbench for **Claude Code** and **OpenCode**. Follow commands and tool calls in real time, capture a session as an editable workflow, and deploy it as native configuration for the CLI you already use.
+**See what coding agents did and save what worked as reusable skills.** RecastFlow is a local workbench for **Claude Code** and **OpenCode**. Review session activity and model usage by project, organize skills, and preview native CLI deployments.
 
 [中文](https://github.com/TyresePeng/RecastFlow#readme) · [Product screenshots](https://github.com/TyresePeng/RecastFlow/blob/main/README.en.md) · [Report an issue](https://github.com/TyresePeng/RecastFlow/issues)
 
@@ -26,7 +26,7 @@ recastflow observe --targets claude-code
 recastflow ui
 ```
 
-Use `--targets opencode` for OpenCode. Start a new session in that project after enabling monitoring. In the **Sessions** view, you can follow tool calls live, see file paths the agent touched, and turn a recorded session into a workflow draft. Edit the draft on the canvas or as YAML. If your browser doesn't open automatically, use the local URL printed by `recastflow ui`.
+Use `--targets opencode` for OpenCode. Start a new session in that project after enabling monitoring. In **Sessions**, follow tool calls live and see which file paths the agent touched. If your browser doesn't open automatically, use the local URL printed by `recastflow ui`.
 
 ## Create and deploy a workflow
 
@@ -73,6 +73,7 @@ Use `recastflow bind --global` to enable monitoring in your user-level CLI confi
 | --- | --- |
 | `recastflow run <file> --plan` | Inspect a text or JSON execution plan without running tasks. |
 | `recastflow doctor` | Diagnose global bindings, token usage collection, the recorder and local service health. |
+| `recastflow context-to-skill install` | Install a Claude Code command (`/context-to-skill [topic]`) and an OpenCode skill (mention `@context-to-skill` in an ordinary message). Use it in the original conversation and review the draft before saving it to `skills/<name>/SKILL.md`. |
 | `recastflow rollback` | Restore files overwritten by the last backed-up project deployment. |
 | `recastflow unbind --global` | Remove RecastFlow's user-level bindings while keeping session history. Package managers do not run scripts on uninstall, so after you remove the package the recorder removes RecastFlow's own bindings by itself once a CLI event fires. Run this command to remove them right away. |
 

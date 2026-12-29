@@ -47,7 +47,9 @@ import {
   MAX_IMPORT_SKILLS,
 } from './github-import.js'
 import { registerManifestCatalog } from './manifest-catalog.js'
+import { canApplyPipelineTemplate } from './pipeline-templates.js'
 import { registerManagedRuns } from './managed-runs.js'
+import { MAX_SKILL_CATEGORY_LENGTH, registerInstalledSkills } from './installed-skills.js'
 import { CentralProjectRegistry, type CentralProject, type ProjectSession } from './central.js'
 import { SERVER_VERSION } from './version.js'
 import { validateSkillDeploySelection } from './skill-deploy-selection.js'
@@ -203,7 +205,7 @@ function startSse(reply: FastifyReply): import('node:http').ServerResponse {
  * @param opts.fetchFn GitHub 导入通道的 fetch 注入点（缺省 globalThis.fetch
  * ——生产直连 api.github.com/raw；测试注入 mock 离线跑）。
  */
-export function buildCentralServer(opts: { dataRoot: string; webDist?: string; deployRoot?: string; fetchFn?: typeof fetch }): FastifyInstance {
+export function buildCentralServer(opts: { dataRoot: string; webDist?: string; deployRoot?: string; pipelineTemplateWriteRoot?: string; installedSkillsHome?: string; fetchFn?: typeof fetch }): FastifyInstance {
   const app = Fastify({ logger: false })
   const registry = new CentralProjectRegistry(opts.dataRoot)
   // 全局库：流水线 yaml 与技能正文都直接存放在 dataRoot 下（与 recorder 的
@@ -360,7 +362,6 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
   type SkillOrigin = { owner: string; repo: string; ref: string; path: string; importedAt: string }
   type SkillsMeta = { categories: Record<string, string>; origins: Record<string, SkillOrigin> }
 
-  const MAX_SKILL_CATEGORY_LENGTH = 32
   const skillsMetaFile = join(opts.dataRoot, 'library.skills-meta.json')
 
   /** GET /api/skills 列表条目：category/origin 仅在已标注时携带（键缺省）。 */
@@ -379,7 +380,7 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
       const raw = JSON.parse(readFileSync(skillsMetaFile, 'utf8')) as unknown
       if (raw === null || typeof raw !== 'object') return { categories: {}, origins: {} }
       const record = raw as Record<string, unknown>
-      const categories: Record<string, string> = {}
+      const categories: Record<string, string> = Object.create(null)
       if (record.categories !== null && typeof record.categories === 'object') {
         for (const [name, value] of Object.entries(record.categories as Record<string, unknown>)) {
           if (typeof value === 'string' && value.trim() !== '') categories[name] = value
@@ -422,12 +423,12 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
   function setSkillCategory(name: string, category: string | null): string | null {
     const meta = readSkillsMeta()
     if (category === null) {
-      if (!(name in meta.categories)) return null
+      if (!Object.hasOwn(meta.categories, name)) return null
       delete meta.categories[name]
       writeSkillsMeta(meta)
       return null
     }
-    meta.categories[name] = category
+    Object.defineProperty(meta.categories, name, { value: category, enumerable: true, configurable: true, writable: true })
     writeSkillsMeta(meta)
     return category
   }
@@ -445,10 +446,10 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
   }
 
   /** 删除技能时随墓碑一并清掉元数据条目（无条目不落盘）。 */
-  function clearSkillsMeta(name: string): void {
+  function clearSkillsMeta(name: string, keepCategory: boolean): void {
     const meta = readSkillsMeta()
-    if (!(name in meta.categories) && !(name in meta.origins)) return
-    delete meta.categories[name]
+    if ((!Object.hasOwn(meta.categories, name) || keepCategory) && !Object.hasOwn(meta.origins, name)) return
+    if (!keepCategory) delete meta.categories[name]
     delete meta.origins[name]
     writeSkillsMeta(meta)
   }
@@ -489,7 +490,9 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
       observe: adapter.capabilities?.observe ?? false,
     })),
   )
-  app.get('/api/projects', async () => registry.list())
+  app.get('/api/projects', async () => registry.list().map(project => ({
+    ...project, templateWritable: canApplyPipelineTemplate(project.root, opts.pipelineTemplateWriteRoot),
+  })))
 
   // 兼容端点：全局库模式下流水线/技能与项目解耦，激活不再改变任何路由的
   // 寻址——仅校验项目存在并回显（web 项目切换器仍调用它做存在性确认）。
@@ -516,7 +519,7 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     if (projectId !== undefined) return [requireProject(projectId)]
     const projects = registry.list()
     return projects.length === 1 ? [projects[0]!] : []
-  }, deployRoot)
+  }, deployRoot, opts.pipelineTemplateWriteRoot)
   registerManagedRuns(app, req => {
     const id = requestedProjectId(req)
     const projects = registry.list()
@@ -558,6 +561,7 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
     }
   })
 
+  const hasSkillInstallation = registerInstalledSkills(app, () => registry.list(), opts.installedSkillsHome, () => ({ read: () => readSkillsMeta().categories, set: setSkillCategory }))
   app.get('/api/skills', async () => {
     importProjectLibraries()
     const disabled = readDisabled()
@@ -646,10 +650,10 @@ export function buildCentralServer(opts: { dataRoot: string; webDist?: string; d
       if (Object.hasOwn(BUILTIN_SKILLS, req.params.name)) throw new HttpError(400, 'builtin skills are read-only')
       throw new HttpError(404, `skill not found: ${req.params.name}`)
     }
+    const keepCategory = await hasSkillInstallation(req.params.name).catch(() => true)
     rmSync(directory, { recursive: true })
     tombstone(req.params.name)
-    // 元数据随墓碑一并清除（分类 + 来源）：重建后按新身份重新标注
-    clearSkillsMeta(req.params.name)
+    clearSkillsMeta(req.params.name, keepCategory)
     return reply.code(204).send()
   })
 

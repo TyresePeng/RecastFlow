@@ -14,6 +14,10 @@ export const router = createRouter({
   routes: [
     {
       path: '/',
+      redirect: to => ({ path: '/sessions', query: to.query }),
+    },
+    {
+      path: '/overview',
       name: 'overview',
       component: () => import('../views/Overview.vue'),
     },
@@ -21,6 +25,16 @@ export const router = createRouter({
       path: '/pipelines',
       name: 'pipeline-list',
       component: () => import('../views/PipelineCatalog.vue'),
+    },
+    {
+      path: '/pipelines/library/templates',
+      name: 'pipeline-templates',
+      component: () => import('../views/PipelineTemplates.vue'),
+    },
+    {
+      path: '/pipelines/library/templates/:template',
+      name: 'pipeline-template',
+      component: () => import('../views/PipelineTemplates.vue'),
     },
     {
       path: '/pipelines/:name',
@@ -38,9 +52,13 @@ export const router = createRouter({
       component: () => import('../views/Sessions.vue'),
     },
     {
-      path: '/runs/:id?',
-      name: 'managed-runs',
-      component: () => import('../views/ManagedRuns.vue'),
+      path: '/usage',
+      name: 'usage',
+      component: () => import('../views/Usage.vue'),
+    },
+    {
+      path: '/runs/:rest(.*)*',
+      component: () => import('../views/RetiredRuns.vue'),
     },
     {
       path: '/skills',
@@ -48,4 +66,10 @@ export const router = createRouter({
       component: () => import('../views/Skills.vue'),
     },
   ],
+})
+
+router.beforeEach(to => {
+  if (to.name !== 'sessions' || to.query.tab !== 'tokens') return true
+  const { tab: _tab, project, ...query } = to.query
+  return { path: '/usage', query: { ...query, projectId: query.projectId ?? project }, replace: true }
 })

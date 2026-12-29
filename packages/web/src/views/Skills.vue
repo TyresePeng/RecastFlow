@@ -72,24 +72,47 @@ import {
   deploySkills,
   discoverGitHubSkills,
   getBootstrapSettings,
+  getInstalledSkill,
   getSkill,
   importGitHubSkills,
+  listInstalledSkills,
   listSkills,
   updateBootstrapDefault,
   updateSkill,
   updateSkillCategory,
+  updateInstalledSkillCategory,
   updateSkillEnabled,
   type GitHubImportResult,
+  type InstalledSkill,
   type SkillSummary,
   type SkillsDeployRunResult,
 } from '../lib/api'
 import { renderMarkdown } from '../lib/markdown'
 import AppModal from '../components/ui/AppModal.vue'
+import ContextToSkillGuide from '../components/ContextToSkillGuide.vue'
 
 // —— 列表加载 ——
+type SkillRow = (SkillSummary | (Omit<SkillSummary, 'source'> & { source: 'installed' })) & { installed?: InstalledSkill }
+const hostLabel: Record<Target, string> = { 'claude-code': 'Claude Code', opencode: 'OpenCode' }
+const sourceLabel = { builtin: '内置', manual: '手动', imported: '导入', installed: '本机安装' }
 const items = ref<SkillSummary[]>([])
+const installedSkills = ref<InstalledSkill[]>([])
+const installedLoading = ref(true)
+const installedError = ref<string | null>(null)
+let installedRequest = 0
 const loading = ref(true)
 const loadError = ref<string | null>(null)
+const showContextGuide = ref(false)
+const mergedItems = computed<SkillRow[]>(() => {
+  const byName = new Map<string, SkillRow>(items.value.map(item => [item.name, item]))
+  for (const installed of installedSkills.value) {
+    const row = byName.get(installed.name)
+    byName.set(installed.name, row ? { ...row, installed } : {
+      name: installed.name, description: installed.description, category: installed.category, source: 'installed', installed,
+    })
+  }
+  return [...byName.values()]
+})
 
 /** 未知错误 → 展示文本（ApiError status 0 = 断网）；action 传完整的失败
  * 短语（中英混排空格由调用方保证），server 透传的 message 保留原文。 */
@@ -121,8 +144,28 @@ async function refresh(): Promise<void> {
   }
 }
 
+async function refreshInstalled(): Promise<void> {
+  const request = ++installedRequest
+  installedLoading.value = true
+  installedError.value = null
+  try {
+    const result = await listInstalledSkills()
+    if (request === installedRequest) installedSkills.value = result
+  } catch (e) {
+    if (request === installedRequest) installedError.value = describeError(e, '读取本机技能失败')
+  } finally {
+    if (request === installedRequest) installedLoading.value = false
+  }
+}
+
+function refreshSavedSkill(): void {
+  showContextGuide.value = false
+  void refresh()
+}
+
 onMounted(() => {
   void refresh()
+  void refreshInstalled()
   void loadBootstrap()
 })
 
@@ -133,7 +176,7 @@ const search = ref('')
 /** 「未分类」桶的哨兵值：与真实分类词（自由命名）空间隔离。 */
 const UNCATEGORIZED = '__uncategorized__'
 const filterCategory = ref<string>('all')
-const filterSource = ref<'all' | 'builtin' | 'manual' | 'imported'>('all')
+const filterSource = ref<'all' | 'builtin' | 'manual' | 'imported' | 'installed'>('all')
 /** 来源仓库（owner/repo 字符串）——从 origin 动态聚合，按导入出处筛选。 */
 const filterRepo = ref<string>('all')
 const filterStatus = ref<'all' | 'enabled' | 'disabled'>('all')
@@ -143,6 +186,7 @@ const SOURCE_OPTIONS = [
   { value: 'builtin', label: '内置' },
   { value: 'manual', label: '手动' },
   { value: 'imported', label: '导入' },
+  { value: 'installed', label: '本机安装' },
 ] as const
 
 const STATUS_OPTIONS = [
@@ -153,15 +197,15 @@ const STATUS_OPTIONS = [
 
 
 /** 派生来源：内置 / 手动（本地且无 origin）/ 导入（本地且有 origin）。 */
-function derivedSource(s: SkillSummary): 'builtin' | 'manual' | 'imported' {
-  if (s.source === 'builtin') return 'builtin'
+function derivedSource(s: SkillRow): 'builtin' | 'manual' | 'imported' | 'installed' {
+  if (s.source !== 'local') return s.source
   return s.origin !== undefined ? 'imported' : 'manual'
 }
 
 /** 分类筛选 chip 从全量列表动态聚合（自由命名——server 不设词表）。 */
 const distinctCategories = computed<string[]>(() => {
   const set = new Set<string>()
-  for (const s of items.value) {
+  for (const s of mergedItems.value) {
     if (s.category !== undefined) set.add(s.category)
   }
   return [...set].sort((a, b) => a.localeCompare(b))
@@ -179,13 +223,16 @@ const distinctRepos = computed<string[]>(() => {
 /** 过滤后的行：搜索（name/description/preview 子串命中，大小写不敏感）∧
  * 分类 ∧ 来源 ∧ 仓库 ∧ 状态 ∧ 强度。搜索词/筛选变化不丢展开态（editing
  * key 是技能名，被过滤掉的行其编辑器一并隐藏）。 */
-const visibleItems = computed<SkillSummary[]>(() => {
+const visibleItems = computed<SkillRow[]>(() => {
   const keyword = search.value.trim().toLowerCase()
-  return items.value.filter((s) => {
+  return mergedItems.value.filter((s) => {
     if (keyword !== ''
       && !(s.name.toLowerCase().includes(keyword)
         || s.description.toLowerCase().includes(keyword)
-        || (s.preview ?? '').toLowerCase().includes(keyword))) {
+        || (s.preview ?? '').toLowerCase().includes(keyword)
+        || s.installed?.preview?.toLowerCase().includes(keyword)
+        || s.installed?.description.toLowerCase().includes(keyword)
+        || s.installed?.installations.some(item => hostLabel[item.target].toLowerCase().includes(keyword)))) {
       return false
     }
     if (filterCategory.value !== 'all') {
@@ -195,20 +242,20 @@ const visibleItems = computed<SkillSummary[]>(() => {
         return false
       }
     }
-    if (filterSource.value !== 'all' && derivedSource(s) !== filterSource.value) return false
+    if (filterSource.value === 'installed' ? !s.installed : filterSource.value !== 'all' && derivedSource(s) !== filterSource.value) return false
     if (filterRepo.value !== 'all' && (s.origin === undefined || originLabel(s) !== filterRepo.value)) return false
-    if (filterStatus.value === 'enabled' && s.enabled === false) return false
+    if (filterStatus.value === 'enabled' && (s.enabled === false || s.source === 'installed')) return false
     if (filterStatus.value === 'disabled' && s.enabled !== false) return false
     return true
   })
 })
 
 /** 来源徽标：owner/repo 短式（title 悬浮完整出处——分支/路径/导入时间）。 */
-function originLabel(s: SkillSummary): string {
+function originLabel(s: Pick<SkillSummary, 'origin'>): string {
   return s.origin === undefined ? '' : `${s.origin.owner}/${s.origin.repo}`
 }
 
-function originTitle(s: SkillSummary): string {
+function originTitle(s: Pick<SkillSummary, 'origin'>): string {
   if (s.origin === undefined) return ''
   const o = s.origin
   const parts = [`来源仓库 ${o.owner}/${o.repo}`, `分支 ${o.ref}`, `路径 ${o.path}`]
@@ -234,7 +281,7 @@ watch(totalPages, (n) => {
 })
 
 /** 当前页的行：visibleItems 的切片（被筛掉的行编辑器一并隐藏，同搜索纪律）。 */
-const pagedItems = computed<SkillSummary[]>(() => {
+const pagedItems = computed<SkillRow[]>(() => {
   const start = (page.value - 1) * PAGE_SIZE
   return visibleItems.value.slice(start, start + PAGE_SIZE)
 })
@@ -427,7 +474,8 @@ async function onToggleEnabled(s: SkillSummary): Promise<void> {
     // 旧 server（无 enabled 字段的响应形状）按"当前启用"起步；回执 enabled
     // 为准写回本地状态——不整表刷新，保持展开态/确认态不因刷新丢失
     const r = await updateSkillEnabled(s.name, !(s.enabled ?? true))
-    s.enabled = r.enabled
+    const libraryItem = items.value.find(item => item.name === r.name)
+    if (libraryItem) libraryItem.enabled = r.enabled
   } catch (e) {
     toggleError.value = describeError(e, '切换失败')
   } finally {
@@ -446,7 +494,7 @@ const categoryDraft = ref('')
 const categorySaving = ref(false)
 const categoryError = ref<string | null>(null)
 
-function openCategory(s: SkillSummary): void {
+function openCategory(s: SkillRow): void {
   deleteTarget.value = null
   categorizing.value = s.name
   categoryDraft.value = s.category ?? ''
@@ -458,7 +506,7 @@ function closeCategory(): void {
   categoryError.value = null
 }
 
-async function onCategorySave(s: SkillSummary): Promise<void> {
+async function onCategorySave(s: SkillRow): Promise<void> {
   if (categorySaving.value) return
   const raw = categoryDraft.value.trim()
   if (raw.length > MAX_CATEGORY_LENGTH) {
@@ -468,9 +516,13 @@ async function onCategorySave(s: SkillSummary): Promise<void> {
   categorySaving.value = true
   categoryError.value = null
   try {
-    const r = await updateSkillCategory(s.name, raw === '' ? null : raw)
-    if (r.category === null) delete s.category
-    else s.category = r.category
+    const save = s.source === 'installed' ? updateInstalledSkillCategory : updateSkillCategory
+    const r = await save(s.name, raw || null)
+    for (const item of [items.value.find(item => item.name === s.name), installedSkills.value.find(item => item.name === s.name)]) {
+      if (!item) continue
+      if (r.category === null) delete item.category
+      else item.category = r.category
+    }
     categorizing.value = null
   } catch (e) {
     categoryError.value = describeError(e, '设置分类失败')
@@ -601,33 +653,56 @@ async function onImportSubmit(): Promise<void> {
 }
 
 // —— 查看（markdown 预览抽屉）——
-const viewing = ref<SkillSummary | null>(null)
+const viewing = ref<SkillRow | null>(null)
+const viewPath = ref<string | null>(null)
 const viewingHtml = ref('')
 const viewLoading = ref(false)
 const viewError = ref<string | null>(null)
 
-async function openView(s: SkillSummary): Promise<void> {
-  viewError.value = null
-  viewing.value = s
-  viewingHtml.value = ''
-  viewLoading.value = true
-  try {
-    const detail = await getSkill(s.name)
-    // 迟到守卫：await 期间已切到别的技能 → 本响应整包丢弃
-    if (viewing.value?.name !== s.name) return
-    viewingHtml.value = renderMarkdown(detail.body)
-  } catch (e) {
-    if (viewing.value?.name !== s.name) return
-    viewError.value = describeError(e, '加载技能失败')
-  } finally {
-    if (viewing.value?.name === s.name) viewLoading.value = false
-  }
+function installationLabel(item: InstalledSkill['installations'][number]): string {
+  return `${hostLabel[item.target]} · ${item.scope === 'user' ? '用户级' : `项目：${item.project}`}${item.compatibility ? ' · 兼容目录' : ''}`
 }
+
+const viewInstallations = computed(() => {
+  const entries = new Map<string, InstalledSkill['installations'][number]>()
+  for (const item of viewing.value?.installed?.installations ?? []) {
+    const existing = entries.get(item.path)
+    if (!existing || (existing.compatibility && !item.compatibility)) entries.set(item.path, item)
+  }
+  const versions = [...entries.values()].map(item => ({ path: item.path, label: installationLabel(item) }))
+  return versions.map(item => ({ ...item, optionLabel: versions.some(other => other !== item && other.label === item.label)
+    ? `${item.label} · ${item.path}` : item.label }))
+})
+const viewHasLibrary = computed(() => viewing.value !== null && viewing.value.source !== 'installed')
+const viewInstallation = computed(() => viewInstallations.value.find(item => item.path === viewPath.value))
+const viewSource = computed(() => viewPath.value !== null || !viewing.value ? 'installed' : derivedSource(viewing.value))
+
+function openView(s: SkillRow): void {
+  viewing.value = s
+  viewPath.value = s.source === 'installed' ? viewInstallations.value[0]?.path ?? null : null
+}
+
+watch([viewing, viewPath], async ([skill, path], _, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  viewError.value = null
+  viewingHtml.value = ''
+  viewLoading.value = skill !== null
+  if (skill === null) return
+  try {
+    if (path === null && skill.source === 'installed') throw new Error('没有可查看的安装版本')
+    const detail = path === null ? await getSkill(skill.name) : await getInstalledSkill(skill.name, path)
+    if (current) viewingHtml.value = renderMarkdown(detail.body)
+  } catch (e) {
+    if (current) viewError.value = describeError(e, '加载技能失败')
+  } finally {
+    if (current) viewLoading.value = false
+  }
+})
 
 function closeView(): void {
   viewing.value = null
-  viewingHtml.value = ''
-  viewError.value = null
+  viewPath.value = null
 }
 
 // —— 部署 ——
@@ -641,7 +716,7 @@ const selectedSkills = ref<string[]>([])
 const deployTitle = computed(() => deploySkillName.value !== null ? '部署单个技能'
   : deploySelection.value.length > 0 ? '部署所选技能' : '部署整个技能库')
 
-function canDeploy(s: SkillSummary): boolean {
+function canDeploy(s: SkillRow): boolean {
   return s.source === 'local' && s.enabled !== false
 }
 
@@ -694,7 +769,7 @@ async function onDeploy(): Promise<void> {
       : deploySelection.value.length > 0
         ? await deploySkills(targets, [...deploySelection.value])
         : await deploySkills(targets)
-    if (hasDeploymentStatus()) await refresh()
+    await Promise.all([refreshInstalled(), ...(hasDeploymentStatus() ? [refresh()] : [])])
   } catch (e) {
     deployError.value = describeError(e, '部署失败')
   } finally {
@@ -710,14 +785,16 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
 <template>
   <section class="skills cf-page">
     <header class="cf-page-head">
-      <div><p class="cf-eyebrow">流程资产</p><h1>技能库</h1><p>查找、编辑和部署可复用的 CLI 技能。</p></div>
+      <div><p class="cf-eyebrow">本地资源</p><h1>技能库</h1><p>在同一张列表里查找、预览和分类库内或本机安装的技能。</p></div>
       <div class="cf-actions">
         <button data-testid="skill-import-open" type="button" class="cf-button" aria-haspopup="dialog" @click="showImport = true">从 GitHub 导入</button>
         <button data-testid="skill-deploy-open" type="button" class="cf-button" aria-haspopup="dialog" @click="openDeploy()">部署全部</button>
+        <button type="button" class="cf-button" aria-haspopup="dialog" @click="showContextGuide = true">从会话生成 Skill</button>
         <button data-testid="skill-create-open" type="button" class="cf-button cf-button--primary" aria-haspopup="dialog" @click="showCreate = true">＋ 新建技能</button>
       </div>
     </header>
     <p v-if="loadError !== null" data-testid="skills-load-error" class="error-bar">{{ loadError }}</p>
+    <p v-if="installedError !== null" class="error-bar" role="status">{{ installedError }}</p>
 
     <!-- 工具栏：主操作 + 搜索（对齐流水线列表的 toolbar 形态） -->
     <div class="toolbar">
@@ -728,6 +805,7 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
         placeholder="搜索名称 / 描述 / 内容…"
         aria-label="搜索技能"
       />
+      <button type="button" class="cf-button" :disabled="installedLoading" @click="refreshInstalled">刷新本机安装</button>
     </div>
 
     <!-- 筛选条：分类/来源/状态三组单选 chip，与搜索框 AND 组合（客户端过滤） -->
@@ -810,6 +888,7 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
       </div>
     </div>
 
+    <ContextToSkillGuide :open="showContextGuide" @close="showContextGuide = false" @refresh="refreshSavedSkill" />
     <AppModal :open="showCreate" title="新建技能" description="填写技能名和 Markdown 正文。" wide :dismissible="!creating" @close="closeCreate">
       <form id="skill-create-form" class="form" @submit.prevent="onCreate">
         <label for="skill-create-name">技能名</label>
@@ -1017,13 +1096,13 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
     </div>
 
     <!-- 列表（后台风格表格） -->
-    <p v-if="!loading && loadError === null && items.length === 0" data-testid="skills-empty" class="empty-state">
+    <p v-if="!loading && !installedLoading && loadError === null && installedError === null && mergedItems.length === 0" data-testid="skills-empty" class="empty-state">
       暂无技能——点上方「＋ 新建技能」，或用 recastflow init 内置技能起步
     </p>
-    <p v-else-if="!loading && loadError === null && visibleItems.length === 0" data-testid="skills-filter-empty" class="empty-state">
+    <p v-else-if="!loading && !installedLoading && mergedItems.length > 0 && visibleItems.length === 0" data-testid="skills-filter-empty" class="empty-state">
       无匹配技能——换个关键词试试
     </p>
-    <div v-else-if="!loading && loadError === null" class="skill-table-scroll" role="region" aria-label="技能列表" tabindex="0">
+    <div v-else-if="!loading && visibleItems.length > 0" class="skill-table-scroll" role="region" aria-label="技能列表" tabindex="0">
     <table data-testid="skills-table" class="skill-table">
       <thead>
         <tr>
@@ -1047,7 +1126,7 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
               <input v-if="canDeploy(s)" v-model="selectedSkills" type="checkbox" :value="s.name" :aria-label="`选择 ${s.name}`" />
             </td>
             <td class="name-cell">
-               <button type="button" class="name skill-name-button" @click="openView(s)">{{ s.name }}</button>
+                <button type="button" class="name skill-name-button" @click="openView(s)">{{ s.name }}</button>
               <span v-if="s.enabled === false" data-testid="skill-disabled-badge" class="source-badge disabled-badge">已禁用</span>
             </td>
             <!-- 分类列：独立成列（未标注显示 —）；行内编辑入口仍在操作列 -->
@@ -1058,8 +1137,11 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
             <!-- 来源列：内置/手动/导入徽标 -->
             <td class="origin-cell">
               <span data-testid="skill-source" class="source-badge" :data-source="derivedSource(s)">
-                {{ derivedSource(s) === 'builtin' ? '内置' : derivedSource(s) === 'manual' ? '手动' : '导入' }}
-              </span>
+                 {{ sourceLabel[derivedSource(s)] }}
+               </span>
+               <div v-if="s.installed" class="skill-hosts">
+                 <span v-for="target in [...new Set(s.installed.installations.map(entry => entry.target))]" :key="target" class="source-badge skill-host">{{ hostLabel[target] }}</span>
+               </div>
             </td>
             <!-- 仓库列：导入技能的 owner/repo（title 悬浮完整出处：仓库/分支/路径/时间）；其余 — -->
             <td class="repo-cell">
@@ -1077,10 +1159,10 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
                 {{ status.target }} · {{ status.artifact }} · {{ status.injection }}
               </small>
             </td>
-            <td class="preview-cell" :title="s.preview">{{ s.preview || '—' }}</td>
+            <td class="preview-cell" :title="s.preview || s.installed?.preview">{{ s.preview || s.installed?.preview || (s.source === 'installed' ? '查看正文' : '—') }}</td>
             <td class="actions-cell">
+              <button data-testid="skill-view" type="button" class="row-btn" @click="openView(s)">查看</button>
               <template v-if="s.source === 'local'">
-                <button data-testid="skill-view" type="button" class="row-btn" @click="openView(s)">查看</button>
                 <button data-testid="skill-edit" type="button" class="row-btn" @click="startEdit(s)">编辑</button>
                 <button
                   data-testid="skill-row-deploy"
@@ -1100,20 +1182,6 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
                   :disabled="toggling !== null"
                   @click="onToggleEnabled(s)"
                 >{{ s.enabled === false ? '启用' : '禁用' }}</button>
-                <template v-if="categorizing === s.name">
-                  <input
-                    v-model="categoryDraft"
-                    data-testid="skill-category-input"
-                    type="text"
-                    class="category-input"
-                    :placeholder="s.category !== undefined ? s.category : '分类名（留空清除）'"
-                    aria-label="技能分类"
-                    @keyup.enter="onCategorySave(s)"
-                  />
-                  <button data-testid="skill-category-save" type="button" class="row-btn" :disabled="categorySaving" @click="onCategorySave(s)">保存</button>
-                  <button data-testid="skill-category-cancel" type="button" class="row-btn" @click="closeCategory">取消</button>
-                </template>
-                <button v-else data-testid="skill-category-edit" type="button" class="row-btn" @click="openCategory(s)">分类</button>
                 <template v-if="deleteTarget === s.name">
                    <span class="confirm-text">确认删除 {{ s.name }}？技能目录将一并移除。</span>
                   <button data-testid="skill-delete-confirm" type="button" class="danger-btn" @click="onDeleteConfirm">确认删除</button>
@@ -1121,23 +1189,13 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
                 </template>
                 <button v-else data-testid="skill-delete" type="button" class="row-btn danger" @click="openDelete(s.name)">删除</button>
               </template>
-              <template v-else>
-                <button data-testid="skill-view" type="button" class="row-btn" @click="openView(s)">查看</button>
-                <template v-if="categorizing === s.name">
-                  <input
-                    v-model="categoryDraft"
-                    data-testid="skill-category-input"
-                    type="text"
-                    class="category-input"
-                    :placeholder="s.category !== undefined ? s.category : '分类名（留空清除）'"
-                    aria-label="技能分类"
-                    @keyup.enter="onCategorySave(s)"
-                  />
-                  <button data-testid="skill-category-save" type="button" class="row-btn" :disabled="categorySaving" @click="onCategorySave(s)">保存</button>
-                  <button data-testid="skill-category-cancel" type="button" class="row-btn" @click="closeCategory">取消</button>
-                </template>
-                <button v-else data-testid="skill-category-edit" type="button" class="row-btn" @click="openCategory(s)">分类</button>
-              </template>
+              <template v-if="categorizing === s.name">
+                <input v-model="categoryDraft" data-testid="skill-category-input" type="text" class="category-input"
+                  placeholder="分类名（留空清除）" aria-label="技能分类" @keyup.enter="onCategorySave(s)" />
+                <button data-testid="skill-category-save" type="button" class="row-btn" :disabled="categorySaving" @click="onCategorySave(s)">保存</button>
+                <button data-testid="skill-category-cancel" type="button" class="row-btn" @click="closeCategory">取消</button>
+               </template>
+              <button v-else data-testid="skill-category-edit" type="button" class="row-btn" @click="openCategory(s)">分类</button>
             </td>
           </tr>
         </template>
@@ -1235,16 +1293,27 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
         <header class="drawer-head">
           <h3>
             {{ viewing.name }}
-            <span data-testid="skill-viewer-source" class="source-badge" :data-source="derivedSource(viewing)">
-              {{ derivedSource(viewing) === 'builtin' ? '内置' : derivedSource(viewing) === 'manual' ? '手动' : '导入' }}
+            <span data-testid="skill-viewer-source" class="source-badge" :data-source="viewSource">
+              {{ sourceLabel[viewSource] }}
             </span>
             <span v-if="viewing.category !== undefined" data-testid="skill-viewer-category" class="source-badge category-badge">{{ viewing.category }}</span>
-            <span v-if="viewing.origin !== undefined" data-testid="skill-viewer-origin" class="origin-repo" :title="originTitle(viewing)">{{ originLabel(viewing) }}</span>
+            <span v-if="viewPath === null && viewing.origin !== undefined" data-testid="skill-viewer-origin" class="origin-repo" :title="originTitle(viewing)">{{ originLabel(viewing) }}</span>
           </h3>
           <button data-testid="skill-viewer-close" type="button" class="row-btn" @click="closeView">关闭</button>
         </header>
-        <p v-if="viewLoading" class="hint">加载中…</p>
-        <p v-if="viewError !== null" class="error-bar">{{ viewError }}</p>
+        <div v-if="viewInstallations.length > 0" class="skill-locations">
+          <label v-if="viewHasLibrary || viewInstallations.length > 1">版本
+            <select v-model="viewPath">
+              <option v-if="viewHasLibrary" :value="null">库内版本</option>
+              <option v-for="entry in viewInstallations" :key="entry.path" :value="entry.path">{{ entry.optionLabel }}</option>
+            </select>
+          </label>
+          <p v-else-if="viewInstallation" class="hint">{{ viewInstallation.label }}</p>
+          <code v-if="viewInstallation" data-testid="skill-viewer-path">{{ viewInstallation.path }}</code>
+        </div>
+        <p v-if="viewLoading" class="hint" role="status">加载中…</p>
+        <p v-else-if="viewError !== null" class="error-bar" role="alert">{{ viewError }}</p>
+        <p v-else-if="!viewingHtml && viewPath !== null" class="hint">文件没有正文。</p>
         <!-- 渲染产物由 renderMarkdown 生成（原文已转义），v-html 无注入面 -->
         <article v-else data-testid="skill-viewer-body" class="md-body" v-html="viewingHtml"></article>
       </aside>
@@ -1874,8 +1943,18 @@ const editorHtml = computed<string>(() => (editorMode.value === 'preview' ? rend
 
 <style scoped>
 .skills.cf-page { padding: var(--cf-gutter); gap: 16px; }
+.skill-hosts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.skill-host { color: var(--cf-accent); background: var(--cf-accent-bg); }
+.skill-locations { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.skill-locations label { display: grid; gap: 6px; min-width: 0; }
+.skill-locations select { max-width: 100%; min-height: 36px; font: inherit; color: var(--cf-text); background: var(--cf-surface); border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-sm); }
+.skill-locations > code { color: var(--cf-text-secondary); }
 .skill-table.import-table { display: block; max-width: 100%; overflow-x: auto; }
-.skills .toolbar, .skills .filter-bar { padding: 12px; background: var(--cf-surface); border: 1px solid var(--cf-border); border-radius: var(--cf-radius); }
+.skills .toolbar, .skills .filter-bar { padding: 9px 12px; background: var(--cf-surface); border: 1px solid var(--cf-border); border-radius: var(--cf-radius); }
+.skill-table .desc-cell { max-width: 380px; }
+.skill-table .name-cell { max-width: 235px; white-space: normal; }
+.skill-table .actions-cell { min-width: 108px; white-space: normal; }
+.skill-table .actions-cell .row-btn { margin-block: 2px; }
 .skill-table-scroll { min-width: 0; overflow-x: auto; border: 1px solid var(--cf-border); border-radius: var(--cf-radius); background: var(--cf-surface); }
 .skill-name-button { background: transparent; color: var(--cf-accent); border: 0; padding: 4px 0; font: inherit; font-weight: 650; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .skill-name-button:hover { text-decoration: underline; }

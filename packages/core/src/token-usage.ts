@@ -43,5 +43,6 @@ export type TokenUsageReport = {
   totals: TokenTotals
   daily: Array<TokenTotals & { date: string }>
   models: string[]
+  modelTotals?: Array<{ model: string | null; total: number; requests: number }>
   sessions: Array<{ id: string; projectId: string; projectName: string; cli: string | null; input: number; output: number; total: number; requests: number }>
 }

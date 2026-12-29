@@ -22,7 +22,7 @@ import fastifyStatic from '@fastify/static'
 import chokidar, { type FSWatcher } from 'chokidar'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, basename, resolve } from 'node:path'
+import { join, basename, dirname, resolve } from 'node:path'
 import { ID_PATTERN, loadPipeline } from '@recastflow/core'
 import type { CliId, NodeState, SessionRun } from '@recastflow/core'
 import {
@@ -35,9 +35,11 @@ import { registerManifestCatalog } from './manifest-catalog.js'
 import { registerManagedRuns } from './managed-runs.js'
 import { SessionStore } from './sessions.js'
 import { buildCentralServer } from './central-server.js'
+import { MAX_SKILL_CATEGORY_LENGTH, registerInstalledSkills } from './installed-skills.js'
 import { SERVER_VERSION } from './version.js'
 import { validateSkillDeploySelection } from './skill-deploy-selection.js'
 import { streamSession } from './session-stream.js'
+import { writeJsonAtomic } from './storage.js'
 
 export { findWebDist } from './web-dist.js'
 
@@ -61,6 +63,10 @@ export type ServerOptions = {
   webDist?: string
   /** 用户级部署根（全局库模式的 deploy 落盘根，默认 HOME；测试注入 tmpdir）。 */
   deployRoot?: string
+  /** Optional boundary for template application in a preview with copied session history. */
+  pipelineTemplateWriteRoot?: string
+  /** Read-only skill discovery home, independent of the CLI deployment destination. */
+  installedSkillsHome?: string
   /**
    * 额外的可切换项目根（Plan 5 多项目，激活制）：缺省时单项目模式，行为与
    * 既往版本完全一致。不存在的路径跳过不注册；id（目录名）冲突先到先得
@@ -174,6 +180,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       dataRoot,
       ...(opts.webDist !== undefined ? { webDist: opts.webDist } : {}),
       ...(opts.deployRoot !== undefined ? { deployRoot: opts.deployRoot } : {}),
+      ...(opts.pipelineTemplateWriteRoot !== undefined ? { pipelineTemplateWriteRoot: opts.pipelineTemplateWriteRoot } : {}),
+      ...(opts.installedSkillsHome !== undefined ? { installedSkillsHome: opts.installedSkillsHome } : {}),
       ...(opts.fetchFn !== undefined ? { fetchFn: opts.fetchFn } : {}),
     })
   }
@@ -320,6 +328,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // 劫持的 SSE 响应集合：它们脱离了 fastify 的连接管理，Node 的
   // server.close() 会一直等待其结束（心跳还持有事件循环句柄）。
   const sseClients = new Set<import('node:http').ServerResponse>()
+  const projectSessionClients = new Map<import('node:http').ServerResponse, () => void>()
   // 优雅停机终结 SSE 连接。必须用 preClose（先于 server.close 执行）——
   // fastify 的 onClose 钩子在连接排空之后才运行，在那里 end 客户端将
   // 永远等不到排空完成（死锁）。
@@ -345,7 +354,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   // 内置模板目录：canvas 左侧节点面板（agent/skill）与「新建 pipeline」流程
   // （pipeline 模板）的数据源。静态快照，直接返回构建期常量。
-  app.get('/api/health', async () => ({ ok: true as const, pid: process.pid, version: SERVER_VERSION }))
+  app.get('/api/health', async () => ({ ok: true as const, pid: process.pid, version: SERVER_VERSION, projectId: basename(activeRoot) }))
   app.get('/api/templates', async () => BUILTIN_TEMPLATES)
   // 适配器能力元数据（扩展点）：注册表静态快照透传，前端收敛 CLI 值域硬编码。
   // capabilities 缺席的旧实现回退 target 原文（displayName 用 target 兜底）。
@@ -447,6 +456,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         sessionsStore.reset()
         sessionsStore.reloadFromDisk(activeRoot)
         sessionsWatcher = watchSessions(activeRoot)
+        for (const invalidate of projectSessionClients.values()) invalidate()
         return { ok: true, id }
       } catch (err) {
         // 失败回滚：close 已发生且不可逆（旧 watcher 已死、必须弃用），再补
@@ -484,7 +494,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     if (!root) throw new HttpError(404, 'project not found')
     return [{ root, id }]
   }
-  registerManifestCatalog(app, catalogRoots)
+  registerManifestCatalog(app, catalogRoots, undefined, opts.pipelineTemplateWriteRoot)
   registerManagedRuns(app, req => catalogRoots(req)[0]!)
 
   app.get('/api/legacy-pipelines', async () => {
@@ -544,6 +554,32 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // 稳定。description 两类来源都必有值：内置表自带，本地经 parseSkillMarkdown
   // 三级回退（frontmatter → 首行 → 名字）兜底，故 DTO 恒含该键。
   // skills 目录缺失时本地为空数组（GET 只读，绝不建目录）。
+  const categoriesFile = () => join(activeRoot, '.caesarflow', 'skill-categories.json')
+  function readCategories(file = categoriesFile()): Record<string, string> {
+    try {
+      const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        return Object.fromEntries(Object.entries(raw).filter(([, value]) => typeof value === 'string' && value.trim() !== ''))
+      }
+    } catch { /* missing or invalid metadata */ }
+    return {}
+  }
+  function setCategory(name: string, category: string | null, file = categoriesFile()) {
+    const values = new Map(Object.entries(readCategories(file)))
+    if (category === null) {
+      if (!values.delete(name)) return null
+    } else values.set(name, category)
+    if (values.size === 0) rmSync(file, { force: true })
+    else {
+      mkdirSync(dirname(file), { recursive: true })
+      writeJsonAtomic(file, Object.fromEntries(values))
+    }
+    return category
+  }
+  registerInstalledSkills(app, () => [{ root: activeRoot, name: basename(activeRoot) }], opts.installedSkillsHome, () => {
+    const file = categoriesFile()
+    return { read: () => readCategories(file), set: (name, category) => setCategory(name, category, file) }
+  })
   app.get('/api/skills', async () => {
     const byName = new Map<string, { name: string; source: 'local' | 'builtin'; description: string }>()
     for (const [name, s] of Object.entries(BUILTIN_SKILLS)) {
@@ -553,7 +589,20 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       const text = readFileSync(join(skillsDir(), name, 'SKILL.md'), 'utf8')
       byName.set(name, { name, source: 'local', description: parseSkillMarkdown(text, name).description })
     }
+    const categories = readCategories()
     return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      .map(skill => Object.hasOwn(categories, skill.name) ? { ...skill, category: categories[skill.name] } : skill)
+  })
+
+  app.patch<{ Params: { name: string }; Body: { category?: unknown } }>('/api/skills/:name', async (req) => {
+    const { name } = req.params
+    guardSkillName(name)
+    const raw = req.body?.category
+    if (raw !== null && typeof raw !== 'string') throw new HttpError(400, 'body "category" must be a string or null')
+    const category = typeof raw === 'string' ? raw.trim() || null : null
+    if (category && category.length > MAX_SKILL_CATEGORY_LENGTH) throw new HttpError(400, 'category is too long')
+    if (!Object.hasOwn(BUILTIN_SKILLS, name) && !existsSync(join(skillsDir(), name, 'SKILL.md'))) throw new HttpError(404, 'skill not found')
+    return { ok: true, name, category: setCategory(name, category) }
   })
 
   // 单个：本地返回 SKILL.md 原文（编辑器原文回填，frontmatter 原样保留——
@@ -658,15 +707,23 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   // 会话列表：按 startedAt 降序（最近开始在前）的 summary DTO——不含
   // events 大数组，全量事件由 :id / SSE 按需拉取
-  app.get('/api/sessions', async () => {
-    return sessionsStore.list().map(toSessionSummary)
-  })
+  function sessionSummaries() {
+    const projectId = basename(activeRoot)
+    return sessionsStore.list().map(run => ({ ...toSessionSummary(run), projectId, projectRoot: activeRoot, projectName: projectId }))
+  }
+  function guardSessionProject(projectId: unknown) {
+    if (projectId !== undefined && (typeof projectId !== 'string' || projects.get(projectId) !== activeRoot)) {
+      throw new HttpError(404, 'session is not in the active project')
+    }
+  }
+  app.get('/api/sessions', async () => sessionSummaries())
 
   // 增量事件页：cursor 是稳定追加时间线中的偏移；旧 :id 全量详情保持不变。
-  app.get<{ Params: { id: string }; Querystring: { cursor?: string; limit?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { cursor?: string; limit?: string; projectId?: string } }>(
     '/api/sessions/:id/events',
     async (req) => {
       guardSessionId(req.params.id)
+      guardSessionProject(req.query.projectId)
       const run = sessionsStore.get(req.params.id)
       if (run === undefined) throw new HttpError(404, 'session not found')
       const cursorText = req.query.cursor ?? '0'
@@ -686,16 +743,19 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   )
 
   // 单会话完整状态：含 events 时间线（画布重放/详情页用）；未知 id → 404
-  app.get<{ Params: { id: string } }>('/api/sessions/:id', async (req) => {
+  app.get<{ Params: { id: string }; Querystring: { projectId?: string } }>('/api/sessions/:id', async (req) => {
     guardSessionId(req.params.id)
+    guardSessionProject(req.query.projectId)
     const run = sessionsStore.get(req.params.id)
     if (run === undefined) throw new HttpError(404, 'session not found')
     return run
   })
 
   // 旧客户端仍接收快照；delta=1 在初始快照之后按游标推送。
-  app.get<{ Params: { id: string }; Querystring: { delta?: string } }>('/api/sessions/:id/stream', async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { delta?: string; projectId?: string } }>('/api/sessions/:id/stream', async (req, reply) => {
     guardSessionId(req.params.id)
+    guardSessionProject(req.query.projectId)
+    const openedRoot = activeRoot
     if (sessionsStore.get(req.params.id) === undefined) {
       throw new HttpError(404, 'session not found')
     }
@@ -709,15 +769,23 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     })
     // 客户端半途断开后仍可能有迟到的 notify 写入——吞掉写入错误，绝不外溢
     raw.on('error', () => {})
-    const stream = streamSession(raw, () => sessionsStore.get(req.params.id), req.query.delta === '1')
+    const stream = streamSession(raw, () => activeRoot === openedRoot ? sessionsStore.get(req.params.id) : undefined, req.query.delta === '1')
     const onUpdate = (updatedId: string): void => {
       if (updatedId === req.params.id) stream.send()
     }
     sessionsStore.onUpdate(onUpdate)
+    projectSessionClients.set(raw, () => {
+      if (req.query.delta === '1' && !raw.writableEnded && !raw.destroyed) {
+        raw.end('data: {"removed":true}\n\n')
+      } else {
+        raw.end()
+      }
+    })
     req.raw.on('close', () => {
       stream.close()
       sessionsStore.offUpdate(onUpdate)
       sseClients.delete(raw)
+      projectSessionClients.delete(raw)
       raw.end()
     })
     stream.send()
@@ -743,7 +811,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       // preClose/end 终结连接后仍可能有迟到的 notify——writableEnded 时
       // 短路，避免 write-after-end（上方 error 监听已兜底，此处纯防御）
       if (raw.writableEnded) return
-      raw.write(`data: ${JSON.stringify(sessionsStore.list().map(toSessionSummary))}\n\n`)
+      raw.write(`data: ${JSON.stringify(sessionSummaries())}\n\n`)
     }
     // 列表快照对"哪个会话变了"不感兴趣——任何变更都意味着列表可能已过期
     const onUpdate = (_updatedId: string): void => send()

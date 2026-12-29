@@ -5,8 +5,19 @@ import { ID_PATTERN, loadPipelineManifest, validateGraph } from '@recastflow/cor
 import { executePlans, planDeploy } from '@recastflow/adapters'
 import { linearTasks, RuntimeError } from '@recastflow/runtime'
 import { deploymentFingerprint } from './deployment-preview.js'
+import { registerPipelineTemplates } from './pipeline-templates.js'
 
 const suffix = '.manifest.json'
+
+function managedTargets(entry: ReturnType<typeof requireProjectManifest>) {
+  return entry.targets.map(target => {
+    try { linearTasks(entry.manifest, target); return { target, supported: true as const } }
+    catch (error) {
+      if (!(error instanceof RuntimeError)) throw error
+      return { target, supported: false as const, error: error.message }
+    }
+  })
+}
 
 function fail(statusCode: number, message: string): never {
   throw Object.assign(new Error(message), { statusCode })
@@ -40,7 +51,8 @@ export function requireProjectManifest(root: string, name: string) {
 
 export type CatalogProject = { id: string; root: string }
 
-export function registerManifestCatalog(app: FastifyInstance, roots: (req: FastifyRequest) => CatalogProject[], deployRoot?: string) {
+export function registerManifestCatalog(app: FastifyInstance, roots: (req: FastifyRequest) => CatalogProject[], deployRoot?: string, templateWriteRoot?: string) {
+  registerPipelineTemplates(app, roots, templateWriteRoot)
   const rootFor = (req: FastifyRequest) => {
     const [root, ...rest] = roots(req)
     if (!root || rest.length > 0) fail(400, 'select a project')
@@ -60,21 +72,26 @@ export function registerManifestCatalog(app: FastifyInstance, roots: (req: Fasti
       if (!entry.valid) return { ...entry, projectId: id }
       const { manifest, ...summary } = entry
       void manifest
-      return { ...summary, projectId: id }
+      return { ...summary, projectId: id, managed: managedTargets(entry) }
     })
   }))
+
+  // Detect source filenames for onboarding without reading or executing the source.
+  app.get('/api/pipeline-sources', async req => {
+    const { root } = rootFor(req)
+    try {
+      const entries = readdirSync(join(root, 'pipelines'), { withFileTypes: true })
+      return { count: entries.filter(entry => entry.isFile() && /(?:\.pipeline\.ts|\.cf\.yaml)$/.test(entry.name)).length }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { count: 0 }
+      throw error
+    }
+  })
 
   app.get<{ Params: { name: string } }>('/api/pipelines/:name', async req => {
     const { root, id } = rootFor(req)
     const entry = requireProjectManifest(root, req.params.name)
-    const managed = entry.targets.map(target => {
-      try { linearTasks(entry.manifest, target); return { target, supported: true } }
-      catch (error) {
-        if (!(error instanceof RuntimeError)) throw error
-        return { target, supported: false, error: error.message }
-      }
-    })
-    return { ...entry, projectId: id, managed }
+    return { ...entry, projectId: id, managed: managedTargets(entry) }
   })
 
   for (const action of ['diff', 'deploy'] as const) {
