@@ -125,6 +125,10 @@ const FILE_PATH_KEYS = ['file_path', 'notebook_path']
 // Extract a file path or a bounded shell command and its tool-supplied description.
 const metadataOf = (toolName, toolInput) => {
   if (!toolInput || typeof toolInput !== 'object') return {}
+  if (toolName === 'Skill') {
+    const { skill } = toolInput
+    return typeof skill === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(skill) ? { skill } : {}
+  }
   if (toolName === 'Grep' || toolName === 'Glob') {
     const { pattern, path } = toolInput
     return {

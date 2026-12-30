@@ -690,10 +690,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // 因此前端一次调用直接 plan → execute；targets 缺省 = 全部已知 CLI（与 cli
   // observe 缺省语义一致，planSkillsDeploy 以空数组表达该语义）；unknown
   // target → 422 invalid-targets 判别载荷（与 pipelines diff 的形状一致）。
-  app.post<{ Body: unknown }>('/api/skills/deploy', async (req) => {
-    const body = (req.body ?? {}) as { targets?: unknown; skills?: unknown }
-    const targets = parseTargets(body.targets) ?? []
-    const selection = body.skills === undefined ? undefined : validateSkillDeploySelection(activeRoot, body.skills)
+  function deployProjectSkills(targets: string[], skills?: unknown) {
+    const selection = skills === undefined ? undefined : validateSkillDeploySelection(activeRoot, skills)
     if (selection !== undefined && 'error' in selection) throw new HttpError(selection.status, selection.error)
     const planned = planSkillsDeploy(activeRoot, targets, selection === undefined ? {} : { only: selection.names })
     if (planned.status === 'invalid-targets') {
@@ -703,6 +701,16 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       return { results: [], unchanged: true }
     }
     return { results: executePlans(activeRoot, planned.plans), warnings: [] }
+  }
+
+  app.post<{ Body: unknown }>('/api/skills/deploy', async req => {
+    const body = (req.body ?? {}) as { targets?: unknown; skills?: unknown }
+    return deployProjectSkills(parseTargets(body.targets) ?? [], body.skills)
+  })
+  app.post<{ Params: { name: string }; Body: unknown }>('/api/skills/:name/deploy', async req => {
+    guardSkillName(req.params.name)
+    const body = (req.body ?? {}) as { targets?: unknown }
+    return deployProjectSkills(parseTargets(body.targets) ?? [], [req.params.name])
   })
 
   // 会话列表：按 startedAt 降序（最近开始在前）的 summary DTO——不含

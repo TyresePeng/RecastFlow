@@ -42,8 +42,9 @@ To use just the skill library, run `recastflow ui --global`. You don't need to i
 1. From the project root, run `recastflow context-to-skill install` to add a Claude Code command and an OpenCode skill to the project.
 2. Return to the **original CLI conversation**. In Claude Code, run `/context-to-skill`, optionally followed by a topic. In OpenCode, send an ordinary message such as “Use `@context-to-skill` to save the release checklist we just used.” If the host hasn't loaded the new configuration, reopen it and resume the conversation.
 3. Review and approve the draft. The CLI saves it to `skills/<name>/SKILL.md`. In the workbench, open **Skills → Create a Skill from a conversation → Refresh skills**, then search for the saved name. In global mode, the project must be registered in the workbench.
+4. Click **Deploy** on the skill's row and choose the CLI. In a new Claude Code session, run `/<name>`; in a new OpenCode session, mention `@<name>` in an ordinary message.
 
-![Conversation-to-Skill guide: install for your CLI, resume the original conversation, then refresh the skill library](docs/images/context-to-skill-guide.png)
+![Conversation-to-Skill guide: install, draft, approve, deploy, and reuse](docs/images/context-to-skill-guide.png)
 
 ## Product tour
 

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 test('skill trend shows daily counts and supports keyboard navigation', async ({ page }) => {
@@ -74,9 +74,12 @@ test('creates skills in a dialog and deploys a selection to one CLI', async ({ p
   expect(existsSync(join(root, '.claude/skills/batch-untouched/SKILL.md'))).toBe(false)
 })
 
-test('guides conversation extraction and opens the saved project skill after refresh', async ({ page }) => {
+test('finds, previews and deploys a saved conversation skill to both project hosts', async ({ page }) => {
   const root = process.env.CAESARFLOW_E2E_PROJECT!
-  const directory = join(root, 'skills/conversation-checklist')
+  const name = 'conversation-checklist'
+  const directory = join(root, 'skills', name)
+  const other = join(root, 'skills', 'conversation-unselected')
+  const artifacts = ['.claude', '.opencode'].map(host => join(root, host, 'skills', name))
   const title = '从会话生成 Skill'
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(`${process.env.CAESARFLOW_E2E_BASE}/skills`)
@@ -94,13 +97,27 @@ test('guides conversation extraction and opens the saved project skill after ref
     // A native CLI writes this file after the user's review; simulate only that boundary.
     mkdirSync(directory, { recursive: true })
     writeFileSync(join(directory, 'SKILL.md'), '---\nname: conversation-checklist\ndescription: A saved conversation skill\n---\n\n# Release checklist from the conversation\n')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'SKILL.md'), '# Unselected skill\n')
     await guide.getByRole('button', { name: '刷新技能列表' }).click()
     await expect(guide).toBeHidden()
     await expect(entry).toBeFocused()
-    const row = page.getByRole('row').filter({ hasText: 'conversation-checklist' })
+    await page.getByTestId('skill-search').fill(name)
+    const row = page.getByRole('row').filter({ has: page.getByRole('button', { name, exact: true }) })
     await row.getByRole('button', { name: '查看' }).click()
     await expect(page.getByText('Release checklist from the conversation', { exact: true })).toBeVisible()
+    await page.getByRole('dialog', { name: `技能预览 ${name}` }).getByRole('button', { name: '关闭', exact: true }).click()
+    await row.getByTestId('skill-row-deploy').click()
+    const deploy = page.getByRole('dialog', { name: '部署单个技能' })
+    const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/skills/${name}/deploy`))
+    await deploy.getByTestId('skill-deploy-button').click()
+    expect((await response).status()).toBe(200)
+    await expect(deploy.getByTestId('skill-deploy-result')).toHaveCount(2)
+    for (const dir of artifacts) expect(readFileSync(join(dir, 'SKILL.md'), 'utf8')).toContain('Release checklist from the conversation')
+    for (const host of ['.claude', '.opencode']) expect(existsSync(join(root, host, 'skills/conversation-unselected/SKILL.md'))).toBe(false)
   } finally {
     rmSync(directory, { recursive: true, force: true })
+    rmSync(other, { recursive: true, force: true })
+    for (const dir of artifacts) rmSync(dir, { recursive: true, force: true })
   }
 })

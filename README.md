@@ -47,8 +47,9 @@ recastflow ui
 1. 在项目根目录运行 `recastflow context-to-skill install`，安装 Claude Code 的项目命令和 OpenCode 的项目技能。
 2. 回到**原来的 CLI 对话**。Claude Code 运行 `/context-to-skill`，可在后面加主题；OpenCode 发一条普通消息，例如「用 `@context-to-skill` 整理刚才的发布检查流程」。如果宿主还没加载新配置，重新打开 CLI 并恢复原对话。
 3. 审阅并确认草稿。CLI 会将它保存到 `skills/<名称>/SKILL.md`。回到 **技能 → 从会话生成 Skill → 刷新技能列表**，即可按生成的名称搜索和查看。全局模式下，该项目需已被工作台识别。
+4. 在技能所在行点击 **部署**，选择要用的 CLI 并确认。新开 Claude Code 会话运行 `/<名称>`，或在新的 OpenCode 会话中发普通消息提及 `@<名称>`。
 
-![从会话生成 Skill：安装项目命令、回到原对话、确认并刷新技能列表](docs/images/context-to-skill-guide.png)
+![从会话生成 Skill：安装、生成草稿、确认保存、部署与复用](docs/images/context-to-skill-guide.png)
 
 ## 产品图览
 

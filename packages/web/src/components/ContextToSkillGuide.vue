@@ -24,6 +24,10 @@ const emit = defineEmits<{ close: []; refresh: [] }>()
         <strong>确认草稿，再查看成果</strong>
         <p>确认后，CLI 会把草稿保存到项目的 <code>skills/&lt;名称&gt;/SKILL.md</code>。在工作台已识别的项目里保存后，回来刷新技能列表，按名称找到它并点「查看」。</p>
       </li>
+      <li>
+        <strong>部署后在新会话复用</strong>
+        <p>在技能所在行点「部署」，选择要用的 CLI 并确认。新开对应的 CLI 会话：Claude Code 输入 <code>/&lt;名称&gt;</code>；OpenCode 在普通消息中提及 <code>@&lt;名称&gt;</code>。</p>
+      </li>
     </ol>
     <template #footer>
       <button type="button" class="cf-button" @click="emit('close')">关闭指南</button>

@@ -227,6 +227,17 @@ describe('HOOK_SCRIPT v2 (real execution)', () => {
     readFileSync(join(tmp, '.caesarflow/sessions', `${sessionId}.jsonl`), 'utf8')
       .trim().split('\n').map(l => JSON.parse(l) as object)
 
+  it('records the name of a project-local Skill call without its arguments', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'cf-hook-'))
+    try {
+      runHook(tmp, 'skill-1', { hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_use_id: 'call-1',
+        tool_input: { skill: 'release-check', args: 'private arguments' } })
+      expect(readSession(tmp, 'skill-1')).toEqual([
+        { ts: expect.any(Number), event: 'tool_start', tool: 'Skill', callId: 'call-1', skill: 'release-check' },
+      ])
+    } finally { rmSync(tmp, { recursive: true, force: true }) }
+  })
+
   it('PreToolUse Write → tool_start with path only (file content never leaks)', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'cf-hook-'))
     try {

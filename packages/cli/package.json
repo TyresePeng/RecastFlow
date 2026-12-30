@@ -1,6 +1,6 @@
 {
   "name": "@recastflow/cli",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Local workbench for Claude Code and OpenCode: inspect sessions and model usage, turn conversations into reusable skills, and deploy project workflows.",
   "keywords": ["claude-code", "opencode", "ai-coding", "coding-agents", "workflow", "workflow-visualization", "session-monitoring", "yaml"],
   "repository": { "type": "git", "url": "git+https://github.com/TyresePeng/RecastFlow.git", "directory": "packages/cli" },

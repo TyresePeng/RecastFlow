@@ -123,6 +123,10 @@ const FILE_PATH_KEYS = ['file_path', 'filePath', 'notebook_path', 'notebookPath'
 const metadataOf = (tool: string, args: unknown): Record<string, string> => {
   if (typeof args !== 'object' || args === null) return {}
   const record = args as Record<string, unknown>
+  if (tool === 'skill') {
+    const skill = record.name
+    return typeof skill === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(skill) ? { skill } : {}
+  }
   if (tool === 'grep' || tool === 'glob' || tool === 'glob_tool') {
     const { pattern, path } = record
     return {
@@ -212,8 +216,11 @@ export const caesarflowPlugin: Plugin = async () => {
       try {
         if (event.type !== 'message.part.updated') return
         const part = event.properties.part
-        if (part.type !== 'tool' || part.state.status !== 'error' || isSpawn(part.tool) || !validCall(part.callID)) return
-        await writeRecord(part.sessionID, { ts: Date.now(), event: 'tool_done', tool: part.tool, callId: part.callID, status: 'failed' })
+        if (part.type !== 'tool' || isSpawn(part.tool) || !validCall(part.callID)) return
+        const status = part.state.status === 'error' ? 'failed'
+          : part.tool === 'skill' && part.state.status === 'completed' ? 'completed' : null
+        if (!status) return
+        await writeRecord(part.sessionID, { ts: Date.now(), event: 'tool_done', tool: part.tool, callId: part.callID, status })
       } catch {
         // hooks must never break the host CLI
       }

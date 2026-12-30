@@ -73,7 +73,7 @@ Use `recastflow bind --global` to enable monitoring in your user-level CLI confi
 | --- | --- |
 | `recastflow run <file> --plan` | Inspect a text or JSON execution plan without running tasks. |
 | `recastflow doctor` | Diagnose global bindings, token usage collection, the recorder and local service health. |
-| `recastflow context-to-skill install` | Install a Claude Code command (`/context-to-skill [topic]`) and an OpenCode skill (mention `@context-to-skill` in an ordinary message). Use it in the original conversation and review the draft before saving it to `skills/<name>/SKILL.md`. |
+| `recastflow context-to-skill install` | Install a Claude Code command (`/context-to-skill [topic]`) and an OpenCode skill (mention `@context-to-skill` in an ordinary message). Review the draft in the original conversation, then refresh the workbench skill library and deploy the saved skill before using it in a new session. |
 | `recastflow rollback` | Restore files overwritten by the last backed-up project deployment. |
 | `recastflow unbind --global` | Remove RecastFlow's user-level bindings while keeping session history. Package managers do not run scripts on uninstall, so after you remove the package the recorder removes RecastFlow's own bindings by itself once a CLI event fires. Run this command to remove them right away. |
 
